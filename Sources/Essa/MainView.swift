@@ -85,13 +85,22 @@ struct MainView: View {
     }
     .toolbar {
       if s.hasSource && !s.openingCamera {
-        ToolbarItemGroup(placement: .navigation) {
-          folderMenu
-          Picker("view", selection: Binding(get: { s.grid }, set: s.toggleGrid)) {
-            Label("single photo", systemImage: "rectangle").tag(false)
-            Label("grid", systemImage: "square.grid.2x2").tag(true)
+        ToolbarItem(placement: .navigation) {
+          // A single item preserves the gap even when macOS compresses the toolbar.
+          HStack(spacing: 16) {
+            folderMenu
+              .menuStyle(.borderlessButton)
+              .tint(.primary)
+              .frame(maxWidth: 112)
+            Picker("view", selection: Binding(get: { s.grid }, set: s.toggleGrid)) {
+              Label("single photo", systemImage: "rectangle").tag(false)
+              Label("grid", systemImage: "square.grid.2x2").tag(true)
+            }
+            .labelsHidden().pickerStyle(.segmented).fixedSize().help("switch view · space")
           }
-          .labelsHidden().pickerStyle(.segmented).help("switch view · space")
+          .padding(.leading, 10)
+          .padding(.trailing, 6)
+          .fixedSize()
           .disabled(s.busy != nil)
         }
         ToolbarItem(placement: .principal) {

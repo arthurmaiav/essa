@@ -10,8 +10,8 @@
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>NSRemovableVolumesUsageDescription</key><string>view photos on your connected camera or memory card and copy only the picks you choose.</string>
   <key>NSCameraUsageDescription</key><string>browse previews on your connected camera and import only the photos you choose.</string>
-  <key>CFBundleVersion</key><string>7</string>
-  <key>CFBundleShortVersionString</key><string>0.4.1</string>
+  <key>CFBundleVersion</key><string>8</string>
+  <key>CFBundleShortVersionString</key><string>0.4.2</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
