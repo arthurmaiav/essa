@@ -113,6 +113,7 @@ final class Session: ObservableObject {
   private var pending: DispatchWorkItem?
   private var blocked = false
 
+  // Preserve the original catalog path so existing picks and tags survive the rename.
   init(storage: URL = URL.applicationSupportDirectory.appending(path: "stillroom/catalog.json")) {
     self.storage = storage
     do { review = Review(catalog: try .read(storage)) } catch {

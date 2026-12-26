@@ -13,6 +13,7 @@ package struct Shot: Identifiable, Equatable, Sendable {
 }
 
 package enum Library {
+  // Older exports use this marker too. Skip them when scanning their parent folder.
   static let marker = ".stillroom-export"
 
   package static func localID(_ url: URL) -> String {

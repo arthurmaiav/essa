@@ -1,5 +1,18 @@
 .build/
 .swiftpm/
-.DS_Store
 dist/
+DerivedData/
+xcuserdata/
 *.xcuserstate
+.DS_Store
+
+# Local settings, signing material and camera files
+.env
+.env.*
+*.p12
+*.p8
+*.mobileprovision
+catalog.json
+*.[rR][aA][fF]
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]

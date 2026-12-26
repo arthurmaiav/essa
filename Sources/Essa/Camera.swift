@@ -46,7 +46,7 @@ final class Camera: NSObject, ObservableObject, @preconcurrency ICDeviceBrowserD
   var name: String { active?.name?.lowercased() ?? "camera" }
   private var ready = false
   private let diagnostic =
-    ProcessInfo.processInfo.environment["STILLROOM_CAMERA_DIAGNOSTICS"] == "1"
+    ProcessInfo.processInfo.environment["ESSA_CAMERA_DIAGNOSTICS"] == "1"
   private var reported = Set<Bool>()
 
   private func log(_ text: String) {

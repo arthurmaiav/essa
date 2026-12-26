@@ -22,7 +22,7 @@ package struct CameraIndex {
       })
     else { return nil }
     var components = URLComponents()
-    components.scheme = "stillroom-camera"
+    components.scheme = "essa-camera"
     components.host = "card"
     components.path = "/" + parts.joined(separator: "/")
     components.query = "object=\(handle)"
