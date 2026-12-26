@@ -1,0 +1,84 @@
+import ImageIO
+import ReviewCore
+import SwiftUI
+
+// Keep the current frame independent of thumbnail traffic. Cancel queued work
+// when a cell leaves the screen, and bound decoded memory by byte cost.
+private actor Decoder {
+  static let small = Decoder(megabytes: 60)
+  static let large = Decoder(megabytes: 200)
+  private let cache = NSCache<NSString, CGImage>()
+  init(megabytes: Int) { cache.totalCostLimit = megabytes * 1024 * 1024 }
+
+  func image(_ shot: Shot, pixels: Int, generation: Int) -> CGImage? {
+    guard !Task.isCancelled else { return nil }
+    let key = "\(generation)/\(pixels)/\(shot.id)" as NSString
+    if let hit = cache.object(forKey: key) { return hit }
+    for file in shot.files {
+      let frame: CGImage? = autoreleasepool {
+        guard
+          let source = CGImageSourceCreateWithURL(
+            file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
+        else { return nil }
+        let raw = file.pathExtension.lowercased() == "raf"
+        let options: [CFString: Any] = [
+          raw
+            ? kCGImageSourceCreateThumbnailFromImageIfAbsent
+            : kCGImageSourceCreateThumbnailFromImageAlways: true,
+          kCGImageSourceThumbnailMaxPixelSize: pixels,
+          kCGImageSourceCreateThumbnailWithTransform: true,
+          kCGImageSourceShouldCacheImmediately: true,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+      }
+      if let frame {
+        cache.setObject(frame, forKey: key, cost: frame.bytesPerRow * frame.height)
+        return frame
+      }
+    }
+    return nil
+  }
+}
+
+struct Photo: View {
+  let shot: Shot
+  let generation: Int
+  let pixels: Int
+  var fill = true
+  var next: Shot?
+  @State private var frame: CGImage?
+  @State private var failed = false
+
+  var body: some View {
+    GeometryReader { proxy in
+      ZStack {
+        if let frame {
+          Image(decorative: frame, scale: 1)
+            .resizable().aspectRatio(contentMode: fill ? .fill : .fit)
+        } else if failed {
+          Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary)
+          if !fill { Text("preview unavailable · \(shot.name.lowercased())").offset(y: 32) }
+        } else {
+          ProgressView().controlSize(.small)
+        }
+      }
+      .frame(width: proxy.size.width, height: proxy.size.height)
+      .clipped()
+    }
+    .task(id: "\(generation)/\(shot.id)/\(pixels)", priority: fill ? .utility : .userInitiated) {
+      failed = false
+      frame = nil
+      let result = await (fill ? Decoder.small : Decoder.large).image(
+        shot, pixels: pixels, generation: generation)
+      guard !Task.isCancelled else { return }
+      frame = result
+      failed = result == nil
+      if let next, !fill, pixels == 2400 {
+        // Give rapid arrow navigation priority over speculative decoding.
+        try? await Task.sleep(for: .milliseconds(65))
+        guard !Task.isCancelled else { return }
+        _ = await Decoder.large.image(next, pixels: pixels, generation: generation)
+      }
+    }
+  }
+}

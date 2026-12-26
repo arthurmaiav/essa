@@ -1,0 +1,250 @@
+import AppKit
+import ReviewCore
+import SwiftUI
+
+@MainActor
+final class Session: ObservableObject {
+  @Published var review: Review
+  @Published var folder: URL?
+  @Published var grid = false
+  @Published var busy: String?
+  @Published var error: String?
+  @Published var editing: Int?
+  @Published var draft = ""
+  @Published var namingError = false
+  @Published var exporting = false
+  private var pendingExport: [URL] = []
+  @Published var zoom = false
+  @Published var peopleOpen = false
+  @Published var generation = 0
+  @Published private var beforeDone: (Decision, Int, Bool)?
+  var done: Bool { beforeDone != nil }
+  var keys: [Int] { review.catalog.names.keys.sorted() }
+  var free: Int? { (1...9).first { review.catalog.names[$0] == nil } }
+  var modal: Bool { busy != nil || editing != nil || exporting || error != nil || peopleOpen }
+  var picks: [Shot] {
+    review.visible.filter { review.mark($0).vote == .yes }.map { review.shots[$0] }
+  }
+
+  private let storage: URL
+  private let saves = DispatchQueue(label: "stillroom.save", qos: .utility)
+  private var pending: DispatchWorkItem?
+  private var blocked = false
+
+  init(storage: URL = URL.applicationSupportDirectory.appending(path: "stillroom/catalog.json")) {
+    self.storage = storage
+    do { review = Review(catalog: try .read(storage)) } catch {
+      review = Review()
+      blocked = true
+      self.error =
+        "couldn’t read the catalog at \(storage.path). saving is disabled to preserve its contents."
+    }
+  }
+
+  func start() {
+    guard !blocked, let last = review.catalog.folders.first,
+      FileManager.default.fileExists(atPath: last.path)
+    else { return }
+    open(last)
+  }
+
+  func save() {
+    guard !blocked else { return }
+    if let folder, let photo = review.selection { review.catalog.positions[folder.path] = photo.id }
+    pending?.cancel()
+    let snapshot = review.catalog
+    let url = storage
+    let work = DispatchWorkItem { [weak self] in
+      do { try snapshot.write(url) } catch {
+        DispatchQueue.main.async {
+          self?.error = "couldn’t save your choices. " + error.localizedDescription
+        }
+      }
+    }
+    pending = work
+    saves.asyncAfter(deadline: .now() + 0.22, execute: work)
+  }
+
+  func flush() throws {
+    guard !blocked, pending != nil else { return }
+    pending?.cancel()
+    let snapshot = review.catalog
+    try saves.sync { try snapshot.write(storage) }
+  }
+
+  func choose() {
+    guard !modal else { return }
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.prompt = "open folder"
+    panel.message = "choose a folder of jpeg or raf photos. subfolders are included."
+    if panel.runModal() == .OK, let url = panel.url { open(url) }
+  }
+
+  func open(_ url: URL) {
+    guard busy == nil, !blocked else { return }
+    busy = "reading folder…"
+    Task {
+      defer { busy = nil }
+      do {
+        let items = try await Task.detached(priority: .userInitiated) { try Library.scan(url) }
+          .value
+        guard !items.isEmpty else {
+          error = "no jpeg or raf photos found. choose a folder that contains photos."
+          return
+        }
+        generation += 1
+        folder = url
+        review.load(items, folder: url)
+        grid = false
+        zoom = false
+        beforeDone = nil
+        save()
+      } catch {
+        self.error = "couldn’t open this folder. " + error.localizedDescription
+      }
+    }
+  }
+
+  func vote(_ value: Decision) {
+    guard !done else { return }
+    review.vote(value)
+    zoom = false
+    save()
+  }
+
+  func move(_ delta: Int) {
+    review.move(delta)
+    zoom = false
+    save()
+  }
+  func select(_ index: Int) {
+    review.select(index)
+    grid = false
+    beforeDone = nil
+    zoom = false
+    save()
+  }
+  func show(_ filter: Decision, person: Int?) {
+    beforeDone = nil
+    zoom = false
+    review.show(filter, person: person)
+  }
+  func toggleDone() {
+    if let (old, index, wasGrid) = beforeDone {
+      review.show(old, person: review.person)
+      review.select(index)
+      grid = wasGrid
+      beforeDone = nil
+    } else {
+      beforeDone = (review.filter, review.current, grid)
+      review.show(.yes, person: review.person)
+      grid = true
+    }
+    zoom = false
+  }
+  func toggleGrid(_ new: Bool) {
+    beforeDone = nil
+    grid = new
+    zoom = false
+  }
+  func undo() {
+    beforeDone = nil
+    zoom = false
+    review.undo()
+    save()
+  }
+  func edit(_ number: Int) {
+    peopleOpen = false
+    draft = review.catalog.names[number] ?? ""
+    namingError = false
+    editing = number
+  }
+  func submitName() {
+    guard let number = editing else { return }
+    let fresh = review.catalog.names[number] == nil
+    guard review.catalog.rename(number, to: draft) else {
+      namingError = true
+      return
+    }
+    if fresh { review.toggle(number) }
+    editing = nil
+    save()
+  }
+  func tag(_ n: Int) {
+    guard review.selection != nil, !done else { return }
+    if review.catalog.names[n] == nil {
+      edit(n)
+    } else {
+      review.toggle(n)
+      save()
+    }
+  }
+  func requestExport() {
+    guard !modal, review.yes > 0 else { return }
+    if !done { toggleDone() }
+    exporting = true
+  }
+  func prepareExport(_ files: [URL]) {
+    pendingExport = files
+    exporting = false
+  }
+
+  func exportSheetClosed() {
+    let files = pendingExport
+    pendingExport = []
+    guard let folder, !files.isEmpty else { return }
+    Task {
+      let panel = NSOpenPanel()
+      panel.canChooseDirectories = true
+      panel.canChooseFiles = false
+      panel.canCreateDirectories = true
+      panel.message = "copies will go in a new “stillroom picks” folder here."
+      panel.prompt = "copy \(files.count) \(files.count == 1 ? "file" : "files")"
+      guard panel.runModal() == .OK, let destination = panel.url else { return }
+      busy = "copying originals…"
+      defer { busy = nil }
+      do {
+        let result = try await Task.detached(priority: .userInitiated) { [self] in
+          try Library.export(files, from: folder, to: destination) { count in
+            DispatchQueue.main.async { [weak self] in
+              self?.busy = "copying \(count) of \(files.count)…"
+            }
+          }
+        }.value
+        NSWorkspace.shared.activateFileViewerSelecting([result])
+      } catch {
+        self.error =
+          "export stopped. some files may already have copied. " + error.localizedDescription
+      }
+    }
+  }
+
+  func handle(_ event: NSEvent) -> Bool {
+    guard !modal, folder != nil, NSApp.keyWindow?.isMainWindow == true,
+      event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+      !(NSApp.keyWindow?.firstResponder is NSTextView)
+    else { return false }
+    if event.keyCode == 123 || event.keyCode == 124 {
+      move(event.keyCode == 123 ? -1 : 1)
+      return true
+    }
+    let k = event.charactersIgnoringModifiers?.lowercased() ?? ""
+    guard
+      ["d", "f", " ", "\u{7f}", "\u{1b}"].contains(k)
+        || Int(k).map({ (1...9).contains($0) }) == true
+    else { return false }
+    if event.isARepeat { return true }
+    switch k {
+    case "f": vote(.yes)
+    case "d": vote(.no)
+    case " ": toggleGrid(!grid)
+    case "\u{7f}": undo()
+    case "\u{1b}":
+      if zoom { zoom = false } else if done { toggleDone() } else { show(.all, person: nil) }
+    default: if let n = Int(k) { tag(n) }
+    }
+    return true
+  }
+}
