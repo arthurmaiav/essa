@@ -3,6 +3,11 @@
   essa
 </h1>
 
+<p align="center">
+  <a href="https://github.com/arthurmaiav/essa/releases/latest/download/essa-macos.zip">download for mac</a> · <a href="https://github.com/arthurmaiav/essa/releases/latest">install notes</a><br>
+  macos 14+ · apple silicon and intel
+</p>
+
 pick photos straight from a usb camera or a folder on your mac. essa pairs matching jpeg and fujifilm raf files so you only review each shot once.
 
 | key | action |
@@ -20,7 +25,7 @@ rejecting a photo never deletes it. on the x100vi, choose **usb card reader** be
 
 ## build
 
-macos 14+ with xcode installed.
+requires xcode.
 
 ```sh
 ./build.sh
