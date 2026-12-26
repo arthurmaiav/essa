@@ -91,6 +91,8 @@ final class ReviewTests: XCTestCase {
     let all = Library.Format.both.files(r.shots)
     let first = try Library.export(all, from: dir, to: dir) { _ in }
     let second = try Library.export(all, from: dir, to: dir) { _ in }
+    XCTAssertEqual(first.lastPathComponent, "essa picks")
+    XCTAssertEqual(second.lastPathComponent, "essa picks 2")
     XCTAssertNotEqual(first, second)
     for folder in [dir!, first, second] {
       for path in files {

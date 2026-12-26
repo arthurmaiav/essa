@@ -15,18 +15,18 @@ struct CameraPicker: View {
         }
         Text(
           "select usb card reader on your fuji. connect it to your mac, then turn it on. allow removable volumes access when macos asks. close image capture if it’s using the camera."
-        ).foregroundStyle(soft)
+        ).foregroundStyle(.secondary)
       } else {
         ForEach(camera.devices, id: \.self) { device in
           Button {
             connect(device)
           } label: {
             Label(device.name?.lowercased() ?? "usb camera", systemImage: "camera")
-          }.buttonStyle(SoftButton(active: true, tinted: true))
+          }.controlSize(.large)
         }
       }
       Text("browse previews first. import only your yes picks.").font(.callout).foregroundStyle(
-        soft)
+        .secondary)
       HStack {
         Spacer()
         Button("cancel", action: cancel).keyboardShortcut(.cancelAction)
@@ -44,7 +44,7 @@ struct CameraProgress: View {
     TimelineView(.periodic(from: .now, by: 0.4)) { _ in
       let percent = min(device.contentCatalogPercentCompleted, 100)
       HStack(spacing: 12) {
-        Text("scanning").foregroundStyle(soft)
+        Text("scanning").foregroundStyle(.secondary)
         Group {
           if percent > 0 {
             ProgressView(value: Double(percent), total: 100)
@@ -54,16 +54,16 @@ struct CameraProgress: View {
         }
         .progressViewStyle(.linear).controlSize(.small)
         .accessibilityLabel("scanning camera")
-        if percent > 0 { Text("\(percent)%").foregroundStyle(gold) }
+        if percent > 0 { Text("\(percent)%").foregroundStyle(.primary) }
         if count > 0 {
-          Text("\(count) \(count == 1 ? "photo" : "photos")").foregroundStyle(soft)
+          Text("\(count) \(count == 1 ? "photo" : "photos")").foregroundStyle(.secondary)
         } else {
           Button("cancel", action: cancel).keyboardShortcut(.cancelAction)
         }
       }
       .font(.caption).monospacedDigit()
       .padding(.horizontal, 18).frame(height: 34)
-      .background(base)
+      .background(.bar)
       .overlay(alignment: .top) { Divider() }
       .help("review while scanning. import is available when all jpeg and raf pairs are matched.")
     }

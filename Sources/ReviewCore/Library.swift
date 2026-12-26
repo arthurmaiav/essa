@@ -102,11 +102,11 @@ package enum Library {
 
   package static func outputFolder(in destination: URL) throws -> URL {
     let fm = FileManager.default
-    var folder = destination.appendingPathComponent("stillroom picks")
+    var folder = destination.appendingPathComponent("essa picks")
     var n = 1
     while fm.fileExists(atPath: folder.path) {
       n += 1
-      folder = destination.appendingPathComponent("stillroom picks \(n)")
+      folder = destination.appendingPathComponent("essa picks \(n)")
     }
     try fm.createDirectory(at: folder, withIntermediateDirectories: false)
     try Data().write(to: folder.appendingPathComponent(marker))

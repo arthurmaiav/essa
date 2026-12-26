@@ -3,15 +3,15 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleIdentifier</key><string>com.arthurmaiav.stillroom</string>
-  <key>CFBundleDisplayName</key><string>stillroom</string>
-  <key>CFBundleName</key><string>stillroom</string>
-  <key>CFBundleExecutable</key><string>stillroom</string>
-  <key>CFBundleIconFile</key><string>stillroom</string>
+  <key>CFBundleDisplayName</key><string>essa</string>
+  <key>CFBundleName</key><string>essa</string>
+  <key>CFBundleExecutable</key><string>essa</string>
+  <key>CFBundleIconFile</key><string>essa</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>NSRemovableVolumesUsageDescription</key><string>view photos on your connected camera or memory card and copy only the picks you choose.</string>
   <key>NSCameraUsageDescription</key><string>browse previews on your connected camera and import only the photos you choose.</string>
-  <key>CFBundleVersion</key><string>5</string>
-  <key>CFBundleShortVersionString</key><string>0.3.0</string>
+  <key>CFBundleVersion</key><string>6</string>
+  <key>CFBundleShortVersionString</key><string>0.4.0</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>

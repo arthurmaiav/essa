@@ -2,76 +2,36 @@ import ImageCaptureCore
 import ReviewCore
 import SwiftUI
 
-let gold = Color(red: 0.96, green: 0.79, blue: 0.53)
-let base = Color(red: 0.105, green: 0.105, blue: 0.115)
-let soft = Color.white.opacity(0.64)
-let yesColor = Color(red: 0.22, green: 0.75, blue: 0.45)
-let noColor = Color(red: 0.96, green: 0.36, blue: 0.39)
-
-struct SoftButton: ButtonStyle {
-  var active = false
-  var tinted = false
-  var quiet = false
-  func makeBody(configuration: Configuration) -> some View {
-    configuration.label
-      .font(.system(size: 13, weight: .medium))
-      .foregroundStyle(active ? (tinted ? gold : .white) : (quiet ? soft : .white.opacity(0.88)))
-      .padding(.horizontal, 12).frame(height: 32)
-      .background(
-        active
-          ? (tinted ? gold.opacity(0.14) : Color.white.opacity(0.14))
-          : Color.white.opacity(quiet ? 0.001 : 0.075), in: RoundedRectangle(cornerRadius: 9)
-      )
-      .opacity(configuration.isPressed ? 0.6 : 1)
-      .contentShape(Rectangle())
-  }
-}
+private let accent = Color(red: 0.97, green: 0.43, blue: 0.13)
 
 struct MainView: View {
   @ObservedObject var s: Session
   private var r: Review { s.review }
+  @Environment(\.colorScheme) private var scheme
   @State private var dropping = false
   @State private var format = Library.Format.both
   var body: some View {
     ZStack {
-      base.ignoresSafeArea()
+      Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
       if s.openingCamera {
-        Label(s.camera.name, systemImage: "camera").foregroundStyle(soft)
+        Label(s.camera.name, systemImage: "camera").foregroundStyle(.secondary)
       } else if !s.hasSource {
-        VStack(spacing: 18) {
-          Image(systemName: "camera.aperture").font(.system(size: 54, weight: .light))
-            .foregroundStyle(gold)
-          Text("stillroom").font(.system(size: 28, weight: .semibold)).tracking(-1)
-          Text("drop a photo folder here").foregroundStyle(soft)
-          HStack(spacing: 10) {
-            Button("open folder…") { s.choose() }.buttonStyle(SoftButton())
-            Button {
-              s.browseCamera()
-            } label: {
-              Label("browse camera", systemImage: "camera")
-            }
-            .buttonStyle(SoftButton(active: true, tinted: true))
-          }
-          if !r.catalog.folders.isEmpty { folderMenu }
-          Text("jpeg  ·  raf  ·  raw + jpeg").font(.caption).foregroundStyle(soft)
-        }
+        welcome
       } else {
         VStack(spacing: 0) {
-          GeometryReader { size in
-            topBar(compact: size.size.width < 980)
-          }.frame(height: 62)
           if r.visible.isEmpty {
             Spacer()
-            Text(s.done ? "no keepers yet" : "no matching photos").foregroundStyle(soft)
-            Button("show all photos") { s.show(.all, person: nil) }.buttonStyle(SoftButton())
+            Text(s.done ? "no keepers yet" : "no matching photos").foregroundStyle(.secondary)
+            Button("show all photos") { s.show(.all, person: nil) }
               .padding()
             Spacer()
           } else if s.grid {
             thumbnails(grid: true)
           } else if let shot = r.selection {
-            HStack(spacing: 14) {
-              thumbnails(grid: false).frame(width: 132)
-              VStack(spacing: 11) {
+            HStack(spacing: 0) {
+              thumbnails(grid: false).frame(width: 132).background(.regularMaterial)
+              Divider()
+              VStack(spacing: 12) {
                 Photo(
                   shot: shot, generation: s.generation, pixels: s.zoom ? 4800 : 2400, fill: false,
                   next: r.position < r.visible.count ? r.shots[r.visible[r.position]] : nil,
@@ -84,22 +44,70 @@ struct MainView: View {
                   s.zoom.toggle()
                 }
                 .help("\(shot.name.lowercased()) · \(shot.format) · double-click to zoom")
-                tagBar
+                if !s.keys.isEmpty { tagBar }
                 actions
               }
-              .padding(.trailing, 16).padding(.bottom, 16)
+              .padding(14)
             }
           }
+          Divider()
+          statusBar
         }
+        .background(Color(nsColor: .underPageBackgroundColor))
       }
       if let busy = s.busy {
         ZStack {
-          Color.black.opacity(0.65).ignoresSafeArea()
+          Color.black.opacity(0.2).ignoresSafeArea()
           VStack(spacing: 12) {
             ProgressView()
             Text(busy)
-          }
+          }.padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
         }.allowsHitTesting(true)
+      }
+    }
+    .toolbar {
+      if s.hasSource && !s.openingCamera {
+        ToolbarItemGroup(placement: .navigation) {
+          folderMenu
+          Picker("view", selection: Binding(get: { s.grid }, set: s.toggleGrid)) {
+            Label("single photo", systemImage: "rectangle").tag(false)
+            Label("grid", systemImage: "square.grid.2x2").tag(true)
+          }
+          .labelsHidden().pickerStyle(.segmented).help("switch view · space")
+          .disabled(s.busy != nil)
+        }
+        ToolbarItem(placement: .principal) {
+          Picker(
+            "filter",
+            selection: Binding(
+              get: { r.filter },
+              set: { s.show($0, person: r.person) })
+          ) {
+            ForEach(Decision.allCases, id: \.self) { value in
+              Text(value.rawValue).tag(value)
+            }
+          }
+          .labelsHidden().pickerStyle(.segmented).fixedSize()
+          .disabled(s.busy != nil)
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
+          Button {
+            s.peopleOpen.toggle()
+          } label: {
+            Label("people", systemImage: r.person == nil ? "person.2" : "person.2.fill")
+          }
+          .help("filter by person").disabled(s.busy != nil)
+          .popover(isPresented: $s.peopleOpen, arrowEdge: .bottom) { people }
+          Button("undo", systemImage: "arrow.uturn.backward") { s.undo() }
+            .disabled(!r.canUndo || s.busy != nil).help("undo · ⌘z")
+          Button(s.done ? "back" : "done") { s.toggleDone() }.disabled(s.busy != nil)
+          if s.done && r.yes > 0 {
+            Button("\(s.usingCamera ? "import" : "export") \(r.yes)…") { s.requestExport() }
+              .buttonStyle(.borderedProminent)
+              .disabled(s.scanning || s.busy != nil)
+              .help(s.scanning ? "waiting for all jpeg and raf pairs" : "copy keepers")
+          }
+        }
       }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -110,7 +118,7 @@ struct MainView: View {
       }
     }
     .onChange(of: s.modal) { _, modal in if !modal { s.connectIfAvailable() } }
-    .overlay { if dropping { RoundedRectangle(cornerRadius: 12).stroke(gold, lineWidth: 3) } }
+    .overlay { if dropping { RoundedRectangle(cornerRadius: 12).stroke(accent, lineWidth: 3) } }
     .dropDestination(for: URL.self) { urls, _ in
       guard let url = urls.first, !s.modal else { return false }
       s.open(url.hasDirectoryPath ? url : url.deletingLastPathComponent())
@@ -119,7 +127,7 @@ struct MainView: View {
       dropping = $0
     }
     .alert(
-      "stillroom", isPresented: Binding(get: { s.error != nil }, set: { if !$0 { s.error = nil } })
+      "essa", isPresented: Binding(get: { s.error != nil }, set: { if !$0 { s.error = nil } })
     ) {
       Button("ok") { s.error = nil }
     } message: {
@@ -132,7 +140,33 @@ struct MainView: View {
       CameraPicker(camera: s.camera, connect: s.connect) { s.cameraPicker = false }
     }
     .sheet(isPresented: $s.exporting, onDismiss: s.exportSheetClosed) { exportSheet }
-    .tint(gold)
+    .tint(accent)
+  }
+
+  private static let appIcon =
+    Bundle.main.url(forResource: "essa", withExtension: "icns")
+    .flatMap { NSImage(contentsOf: $0) } ?? NSApplication.shared.applicationIconImage!
+
+  private var welcome: some View {
+    VStack(spacing: 16) {
+      VStack(spacing: 6) {
+        Image(nsImage: Self.appIcon)
+          .resizable().frame(width: 104, height: 104)
+        Text("essa").font(.custom("Georgia-Italic", size: 50)).tracking(-3)
+          .foregroundStyle(
+            scheme == .dark
+              ? Color(red: 1, green: 0.875, blue: 0.733)
+              : Color(red: 0.21, green: 0.11, blue: 0.09))
+      }
+      Text("drop a photo folder here").foregroundStyle(.secondary)
+      HStack(spacing: 10) {
+        Button("open folder…", systemImage: "folder") { s.choose() }
+          .help("open folder · ⌘o")
+        Button("browse camera", systemImage: "camera") { s.browseCamera() }
+          .buttonStyle(.borderedProminent).help("browse camera · ⌘k")
+      }.controlSize(.large)
+      if !r.catalog.folders.isEmpty { folderMenu }
+    }
   }
 
   private var folderMenu: some View {
@@ -172,74 +206,52 @@ struct MainView: View {
       )
       .lineLimit(1)
     }
-    .menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true)
-    .frame(maxWidth: 126)
+    .labelStyle(.titleAndIcon).lineLimit(1).truncationMode(.middle)
+    .frame(maxWidth: 145)
+    .disabled(s.busy != nil)
     .help(
       s.usingCamera
         ? "camera previews · originals stay on the card"
         : s.folder?.path.lowercased() ?? "recent folders")
   }
 
-  private func topBar(compact: Bool) -> some View {
-    HStack(spacing: compact ? 7 : 13) {
-      if compact {
-        folderMenu.labelStyle(.iconOnly).frame(width: 48)
-      } else {
-        folderMenu
-      }
-      HStack(spacing: 1) {
-        ForEach([false, true], id: \.self) { grid in
+  private var statusBar: some View {
+    HStack(spacing: 12) {
+      Group {
+        if let person = r.person, let name = r.catalog.names[person] {
           Button {
-            s.toggleGrid(grid)
+            s.show(r.filter, person: nil)
           } label: {
-            Image(systemName: grid ? "square.grid.2x2.fill" : "rectangle")
-          }
-          .buttonStyle(SoftButton(active: s.grid == grid, quiet: true))
-          .help(grid ? "grid · space" : "single photo · space")
+            Label(name, systemImage: "xmark.circle.fill").lineLimit(1)
+          }.buttonStyle(.borderless).help("clear person filter")
+        } else if !s.grid, let photo = r.selection {
+          Text("\(photo.name.lowercased())  ·  \(photo.format)").lineLimit(1).truncationMode(
+            .middle)
         }
-      }.fixedSize().padding(3).background(
-        .white.opacity(0.055), in: RoundedRectangle(cornerRadius: 11))
-      HStack(spacing: 1) {
-        ForEach(Decision.allCases, id: \.self) { value in
-          Button(value.rawValue) { s.show(value, person: r.person) }
-            .buttonStyle(SoftButton(active: r.filter == value, quiet: true))
-        }
-      }.fixedSize().padding(3).background(
-        .white.opacity(0.055), in: RoundedRectangle(cornerRadius: 11))
-      Button {
-        s.peopleOpen.toggle()
-      } label: {
-        Label(r.person.flatMap { r.catalog.names[$0] } ?? "people", systemImage: "person.2")
-          .lineLimit(1).frame(maxWidth: compact ? 76 : 94)
-      }
-      .buttonStyle(SoftButton(active: r.person != nil, tinted: true))
-      .popover(isPresented: $s.peopleOpen, arrowEdge: .bottom) { people }
+      }.frame(maxWidth: 210, alignment: .leading)
       Spacer(minLength: 0)
-      ViewThatFits(in: .horizontal) {
-        Text(
-          "\(s.grid ? "\(r.visible.count) \(r.visible.count == 1 ? "photo" : "photos")" : "\(r.position) of \(r.visible.count)")   ·   \(r.yes) yes   ·   \(r.no) no"
-        ).fixedSize()
-        Text("\(r.yes) yes · \(r.no) no").fixedSize()
+      if !s.grid && r.selection != nil, let free = s.free {
+        Button("add person", systemImage: "person.badge.plus") { s.edit(free) }
+          .buttonStyle(.borderless).help("press 1–9 to tag a person")
+      }
+    }
+    .padding(.horizontal, 16)
+    .frame(height: 32)
+    .overlay {
+      HStack(spacing: 10) {
+        if s.grid || r.selection == nil {
+          Text("\(r.visible.count) \(r.visible.count == 1 ? "photo" : "photos")")
+        } else {
+          Text("\(r.position) of \(r.visible.count)")
+        }
+        Text("·")
         Text("\(r.yes) yes")
-      }.foregroundStyle(soft).monospacedDigit().lineLimit(1)
-      Spacer(minLength: 0)
-      Button {
-        s.undo()
-      } label: {
-        Image(systemName: "arrow.uturn.backward")
+        Text("·")
+        Text("\(r.no) no")
       }
-      .buttonStyle(SoftButton(quiet: true)).disabled(!r.canUndo).help("undo · ⌘z")
-      Button(s.done ? "back" : "done") { s.toggleDone() }.buttonStyle(SoftButton())
-      if s.done && r.yes > 0 {
-        Button("\(s.usingCamera ? "import" : "export") \(r.yes)…") { s.requestExport() }
-          .buttonStyle(
-            SoftButton(active: true, tinted: true)
-          )
-          .disabled(s.scanning)
-          .opacity(s.scanning ? 0.45 : 1)
-          .help(s.scanning ? "waiting for all jpeg and raf pairs" : "copy keepers")
-      }
-    }.lineLimit(1).padding(.horizontal, compact ? 10 : 18).frame(height: 62)
+      .monospacedDigit()
+    }
+    .font(.caption).foregroundStyle(.secondary).background(.bar)
   }
 
   private func thumbnails(grid: Bool) -> some View {
@@ -264,9 +276,9 @@ struct MainView: View {
                 .overlay(alignment: .topTrailing) {
                   if let vote = mark.vote, !s.done {
                     Image(systemName: vote == .yes ? "checkmark" : "xmark")
-                      .font(.system(size: 10, weight: .bold))
+                      .font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
                       .frame(width: 18, height: 18).background(
-                        vote == .yes ? yesColor : noColor, in: Circle()
+                        vote == .yes ? Color.green : Color.red, in: Circle()
                       )
                       .shadow(radius: 2).padding(5)
                   }
@@ -278,21 +290,21 @@ struct MainView: View {
                         grid ? (r.catalog.names[$0] ?? String($0)) : String($0)
                       }.joined(separator: " · ")
                     )
-                    .font(.caption.weight(.medium)).lineLimit(1).foregroundStyle(gold)
+                    .font(.caption.weight(.medium)).lineLimit(1).foregroundStyle(.white)
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(.black.opacity(0.75), in: Capsule()).padding(5)
                   }
                 }
                 .overlay {
                   if r.current == index && !s.done {
-                    RoundedRectangle(cornerRadius: 8).stroke(gold, lineWidth: 2).padding(-3)
+                    RoundedRectangle(cornerRadius: 8).stroke(accent, lineWidth: 2).padding(-3)
                   }
                 }
             }.buttonStyle(.plain).id(index).help("\(shot.name.lowercased()) · \(shot.format)")
           }
-        }.padding(.horizontal, grid ? 17 : 9).padding(.vertical, 5)
+        }.padding(.horizontal, grid ? 16 : 11).padding(.vertical, 12)
       }
-      .scrollIndicators(.hidden)
+      .scrollIndicators(.automatic)
       .onChange(of: r.current, initial: true) { _, index in
         if !s.done { reader.scrollTo(index) }
       }
@@ -308,90 +320,89 @@ struct MainView: View {
     }
   }
   private var tagButtons: some View {
-    HStack(spacing: 6) {
+    HStack(spacing: 8) {
       ForEach(s.keys, id: \.self) { n in
         let tagged = r.mark(r.current).people.contains(n)
-        Button {
-          s.tag(n)
-        } label: {
-          HStack(spacing: 6) {
-            Text("\(n)").font(.caption.weight(.medium)).foregroundStyle(tagged ? base : .white)
-              .frame(width: 20, height: 20).background(
-                tagged ? gold : .white.opacity(0.1), in: Circle())
-            Text(r.catalog.names[n] ?? "").lineLimit(1).frame(maxWidth: 100)
-          }
-          .foregroundStyle(tagged ? gold : soft)
-          .padding(.leading, 5).padding(.trailing, 12).frame(height: 30)
-          .background(tagged ? gold.opacity(0.15) : .white.opacity(0.065), in: Capsule())
-        }.buttonStyle(.plain)
-      }
-      if let free = s.free {
-        Button("+ add person") { s.edit(free) }.buttonStyle(SoftButton(quiet: true)).help(
-          "press 1–9 to tag a person")
+        Toggle(
+          isOn: Binding(
+            get: { tagged },
+            set: { _ in s.tag(n) })
+        ) {
+          Label(r.catalog.names[n] ?? "", systemImage: tagged ? "\(n).circle.fill" : "\(n).circle")
+            .lineLimit(1).frame(maxWidth: 125)
+        }.toggleStyle(.button).controlSize(.small)
       }
     }
   }
+
   private var actions: some View {
-    HStack(spacing: 12) {
-      Button {
-        s.move(-1)
-      } label: {
-        Image(systemName: "arrow.left")
-      }.buttonStyle(SoftButton(quiet: true)).disabled(r.position <= 1)
+    HStack(spacing: 10) {
+      Button("previous photo", systemImage: "chevron.up") { s.move(-1) }
+        .labelStyle(.iconOnly).buttonStyle(.borderless).tint(.secondary).disabled(r.position <= 1)
+        .help("previous photo · ↑")
       ForEach([Decision.no, .yes], id: \.self) { value in
-        let color = value == .yes ? yesColor : noColor
+        let yes = value == .yes
+        let selected = r.mark(r.current).vote == value
         Button {
           s.vote(value)
         } label: {
-          HStack(spacing: 10) {
-            Text(value == .yes ? "f" : "d").font(.system(size: 13, weight: .semibold))
-              .foregroundStyle(color)
-              .frame(width: 24, height: 24).background(
-                color.opacity(0.16), in: RoundedRectangle(cornerRadius: 6))
-            Text(value.rawValue).font(.system(size: 15, weight: .medium))
-          }.frame(width: 104, height: 42).background(
-            r.mark(r.current).vote == value ? color.opacity(0.24) : .white.opacity(0.08),
-            in: RoundedRectangle(cornerRadius: 10))
-        }.buttonStyle(.plain)
+          HStack(spacing: 7) {
+            Image(systemName: yes ? "checkmark" : "xmark")
+              .fontWeight(.semibold).foregroundStyle(yes ? Color.green : Color.red)
+            Text(value.rawValue).fontWeight(selected ? .bold : .regular)
+            Image(systemName: yes ? "arrow.right" : "arrow.left").font(.caption).foregroundStyle(
+              .secondary
+            )
+            .frame(width: 16, height: 16)
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+          }.frame(width: 80)
+        }
+        .buttonStyle(.bordered).controlSize(.large)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .help(yes ? "yes · → or f" : "no · ← or d")
       }
-      Button {
-        s.move(1)
-      } label: {
-        Image(systemName: "arrow.right")
-      }.buttonStyle(SoftButton(quiet: true)).disabled(r.position >= r.visible.count)
+      Button("next photo", systemImage: "chevron.down") { s.move(1) }
+        .labelStyle(.iconOnly).buttonStyle(.borderless).tint(.secondary).disabled(
+          r.position >= r.visible.count
+        )
+        .help("next photo · ↓")
     }
   }
+
   private var people: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      Button("everyone") {
+    VStack(alignment: .leading, spacing: 10) {
+      Button {
         s.peopleOpen = false
         s.show(r.filter, person: nil)
-      }.buttonStyle(SoftButton(active: r.person == nil, quiet: true))
+      } label: {
+        Label("everyone", systemImage: r.person == nil ? "checkmark" : "person.2")
+      }
+      Divider()
       ForEach(s.keys, id: \.self) { n in
         HStack {
-          Button("\(n)   \(r.catalog.names[n] ?? "")") {
+          Button {
             s.peopleOpen = false
             s.show(r.filter, person: n)
-          }
-          .buttonStyle(SoftButton(active: r.person == n, tinted: true, quiet: true))
-          Spacer()
-          Button {
-            s.edit(n)
           } label: {
-            Image(systemName: "pencil")
-          }.buttonStyle(.plain).help("rename")
+            Label(
+              r.catalog.names[n] ?? "", systemImage: r.person == n ? "checkmark" : "\(n).circle")
+          }
+          Spacer()
+          Button("rename", systemImage: "pencil") { s.edit(n) }
+            .labelStyle(.iconOnly).help("rename")
         }
       }
-      if s.keys.isEmpty { Text("press 1–9 on a photo to add someone.").foregroundStyle(soft) }
-    }.frame(width: 235).padding(14)
+      if s.keys.isEmpty { Text("press 1–9 on a photo to add someone.").foregroundStyle(.secondary) }
+    }.buttonStyle(.plain).frame(width: 215).padding(16)
   }
+
   private var nameSheet: some View {
     let n = s.editing ?? 0
     let fresh = r.catalog.names[n] == nil
     return VStack(alignment: .leading, spacing: 14) {
       Text("\(n)   \(fresh ? "add person to this photo" : "rename person")").font(.headline)
       TextField("name", text: $s.draft).textFieldStyle(.roundedBorder).onSubmit { s.submitName() }
-      if s.namingError { Text("use a unique name with 1–32 characters.").foregroundStyle(gold) }
+      if s.namingError { Text("use a unique name with 1–32 characters.").foregroundStyle(.white) }
       HStack {
         Button("cancel") { s.editing = nil }.keyboardShortcut(.cancelAction)
         Spacer()
@@ -409,9 +420,9 @@ struct MainView: View {
       }.pickerStyle(.segmented).labelsHidden()
       Text(
         "\(picks.count) \(picks.count == 1 ? "pick" : "picks") · \(files.count) \(files.count == 1 ? "file" : "files") to copy"
-      ).foregroundStyle(soft)
+      ).foregroundStyle(.secondary)
       if files.count < picks.count {
-        Text("some picks have no matching file in this format.").foregroundStyle(gold)
+        Text("some picks have no matching file in this format.").foregroundStyle(.secondary)
       }
       Text(
         s.usingCamera

@@ -34,15 +34,14 @@ final class Delegate: NSObject, NSApplicationDelegate {
   }
 }
 
-struct StillroomApp: App {
+struct EssaApp: App {
   @NSApplicationDelegateAdaptor(Delegate.self) var delegate
   var body: some Scene {
-    Window("stillroom", id: "review") {
+    Window("essa", id: "review") {
       MainView(s: delegate.session)
-        .preferredColorScheme(.dark)
         .frame(minWidth: 790, minHeight: 545)
     }
-    .windowStyle(.hiddenTitleBar)
+    .windowToolbarStyle(.unified(showsTitle: false))
     .defaultSize(width: 1160, height: 790)
     .commands {
       CommandGroup(replacing: .newItem) {
@@ -62,4 +61,4 @@ struct StillroomApp: App {
     }
   }
 }
-StillroomApp.main()
+EssaApp.main()

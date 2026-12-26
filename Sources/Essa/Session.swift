@@ -109,7 +109,7 @@ final class Session: ObservableObject {
   }
 
   private let storage: URL
-  private let saves = DispatchQueue(label: "stillroom.save", qos: .utility)
+  private let saves = DispatchQueue(label: "essa.save", qos: .utility)
   private var pending: DispatchWorkItem?
   private var blocked = false
 
@@ -305,7 +305,7 @@ final class Session: ObservableObject {
       panel.canChooseDirectories = true
       panel.canChooseFiles = false
       panel.canCreateDirectories = true
-      panel.message = "copies will go in a new “stillroom picks” folder here."
+      panel.message = "copies will go in a new “essa picks” folder here."
       panel.prompt =
         "\(usingCamera ? "import" : "copy") \(files.count) \(files.count == 1 ? "file" : "files")"
       guard panel.runModal() == .OK, let destination = panel.url else { return }
@@ -356,9 +356,23 @@ final class Session: ObservableObject {
       event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
       !(NSApp.keyWindow?.firstResponder is NSTextView)
     else { return false }
-    if event.keyCode == 123 || event.keyCode == 124 {
-      move(event.keyCode == 123 ? -1 : 1)
+    return handleReviewKey(event)
+  }
+
+  func handleReviewKey(_ event: NSEvent) -> Bool {
+    switch event.specialKey {
+    case .upArrow:
+      move(-1)
       return true
+    case .downArrow:
+      move(1)
+      return true
+    case .leftArrow, .rightArrow:
+      // A held vote key must never apply to the next photo.
+      if !event.isARepeat { vote(event.specialKey == .rightArrow ? .yes : .no) }
+      return true
+    default:
+      break
     }
     let k = event.charactersIgnoringModifiers?.lowercased() ?? ""
     guard

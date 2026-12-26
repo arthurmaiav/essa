@@ -2,11 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "Stillroom",
+    name: "Essa",
     platforms: [.macOS(.v14)],
     targets: [
         .target(name: "ReviewCore"),
-        .executableTarget(name: "Stillroom", dependencies: ["ReviewCore"]),
+        .executableTarget(name: "Essa", dependencies: ["ReviewCore"]),
+        .testTarget(name: "EssaTests", dependencies: ["Essa", "ReviewCore"]),
         .testTarget(name: "ReviewCoreTests", dependencies: ["ReviewCore"])
     ]
 )
