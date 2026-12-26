@@ -3,6 +3,24 @@ import ReviewCore
 import SwiftUI
 
 private let accent = Color(red: 0.97, green: 0.43, blue: 0.13)
+private let espresso = Color(red: 54 / 255, green: 28 / 255, blue: 23 / 255)
+private let cream = Color(red: 253 / 255, green: 244 / 255, blue: 223 / 255)
+private let orange = Color(red: 1, green: 154 / 255, blue: 50 / 255)
+
+// The same shape and contrast pair identify each choice at both sizes.
+private struct VoteIcon: View {
+  let vote: Decision
+  let size: CGFloat
+
+  var body: some View {
+    Image(systemName: vote == .yes ? "checkmark" : "xmark")
+      .font(.system(size: size * 0.46, weight: .bold))
+      .foregroundStyle(espresso)
+      .frame(width: size, height: size)
+      .background(vote == .yes ? orange : cream, in: Circle())
+      .accessibilityLabel(vote.rawValue)
+  }
+}
 
 struct MainView: View {
   @ObservedObject var s: Session
@@ -77,29 +95,61 @@ struct MainView: View {
           .disabled(s.busy != nil)
         }
         ToolbarItem(placement: .principal) {
-          Picker(
-            "filter",
-            selection: Binding(
-              get: { r.filter },
-              set: { s.show($0, person: r.person) })
-          ) {
+          // A segmented picker tints both symbols alike in the macOS toolbar.
+          HStack(spacing: 3) {
             ForEach(Decision.allCases, id: \.self) { value in
-              Text(value.rawValue).tag(value)
+              let selected = value == r.filter
+              Button {
+                s.show(value, person: r.person)
+              } label: {
+                Group {
+                  if value == .all {
+                    Text("all").fontWeight(.medium)
+                  } else {
+                    voteSymbol(value)
+                  }
+                }
+                .frame(width: 38, height: 26)
+                .background(.primary.opacity(selected ? 0.13 : 0), in: Capsule())
+                .contentShape(Rectangle())
+              }
+              .accessibilityLabel(value.rawValue)
+              .accessibilityAddTraits(selected ? .isSelected : [])
+              .help("show \(value.rawValue)")
             }
           }
-          .labelsHidden().pickerStyle(.segmented).fixedSize()
+          .padding(3)
+          .buttonStyle(.plain)
+          .fixedSize()
+          .disabled(s.busy != nil)
+        }
+        ToolbarItem(placement: .primaryAction) {
+          // Keep the gaps inside the item so compact toolbars can't collapse them.
+          HStack(spacing: 12) {
+            Button {
+              s.peopleOpen.toggle()
+            } label: {
+              Image(systemName: r.person == nil ? "person.2" : "person.2.fill")
+                .frame(width: 30, height: 28).contentShape(Rectangle())
+            }
+            .accessibilityLabel("people")
+            .help("filter by person")
+            .popover(isPresented: $s.peopleOpen, arrowEdge: .bottom) { people }
+            Button {
+              s.undo()
+            } label: {
+              Image(systemName: "arrow.uturn.backward")
+                .frame(width: 30, height: 28).contentShape(Rectangle())
+            }
+            .accessibilityLabel("undo")
+            .disabled(!r.canUndo).help("undo · ⌘z")
+          }
+          .buttonStyle(.plain)
+          .padding(.horizontal, 12)
+          .fixedSize()
           .disabled(s.busy != nil)
         }
         ToolbarItemGroup(placement: .primaryAction) {
-          Button {
-            s.peopleOpen.toggle()
-          } label: {
-            Label("people", systemImage: r.person == nil ? "person.2" : "person.2.fill")
-          }
-          .help("filter by person").disabled(s.busy != nil)
-          .popover(isPresented: $s.peopleOpen, arrowEdge: .bottom) { people }
-          Button("undo", systemImage: "arrow.uturn.backward") { s.undo() }
-            .disabled(!r.canUndo || s.busy != nil).help("undo · ⌘z")
           Button(s.done ? "back" : "done") { s.toggleDone() }.disabled(s.busy != nil)
           if s.done && r.yes > 0 {
             Button("\(s.usingCamera ? "import" : "export") \(r.yes)…") { s.requestExport() }
@@ -215,6 +265,15 @@ struct MainView: View {
         : s.folder?.path.lowercased() ?? "recent folders")
   }
 
+  private func voteSymbol(_ vote: Decision) -> some View {
+    Image(systemName: vote == .yes ? "checkmark" : "xmark")
+      .fontWeight(.semibold)
+      .foregroundStyle(
+        vote == .yes ? (scheme == .dark ? orange : accent) : (scheme == .dark ? cream : espresso)
+      )
+      .accessibilityLabel(vote.rawValue)
+  }
+
   private var statusBar: some View {
     HStack(spacing: 12) {
       Group {
@@ -245,9 +304,14 @@ struct MainView: View {
           Text("\(r.position) of \(r.visible.count)")
         }
         Text("·")
-        Text("\(r.yes) yes")
-        Text("·")
-        Text("\(r.no) no")
+        HStack(spacing: 4) {
+          voteSymbol(.yes)
+          Text("\(r.yes)")
+        }.accessibilityElement(children: .combine)
+        HStack(spacing: 4) {
+          voteSymbol(.no)
+          Text("\(r.no)")
+        }.accessibilityElement(children: .combine)
       }
       .monospacedDigit()
     }
@@ -275,12 +339,8 @@ struct MainView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay(alignment: .topTrailing) {
                   if let vote = mark.vote, !s.done {
-                    Image(systemName: vote == .yes ? "checkmark" : "xmark")
-                      .font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
-                      .frame(width: 18, height: 18).background(
-                        vote == .yes ? Color.green : Color.red, in: Circle()
-                      )
-                      .shadow(radius: 2).padding(5)
+                    VoteIcon(vote: vote, size: 18)
+                      .shadow(color: .black.opacity(0.28), radius: 2, y: 1).padding(5)
                   }
                 }
                 .overlay(alignment: .bottomLeading) {
@@ -336,7 +396,7 @@ struct MainView: View {
   }
 
   private var actions: some View {
-    HStack(spacing: 10) {
+    HStack(spacing: 18) {
       Button("previous photo", systemImage: "chevron.up") { s.move(-1) }
         .labelStyle(.iconOnly).buttonStyle(.borderless).tint(.secondary).disabled(r.position <= 1)
         .help("previous photo · ↑")
@@ -346,18 +406,16 @@ struct MainView: View {
         Button {
           s.vote(value)
         } label: {
-          HStack(spacing: 7) {
-            Image(systemName: yes ? "checkmark" : "xmark")
-              .fontWeight(.semibold).foregroundStyle(yes ? Color.green : Color.red)
-            Text(value.rawValue).fontWeight(selected ? .bold : .regular)
-            Image(systemName: yes ? "arrow.right" : "arrow.left").font(.caption).foregroundStyle(
-              .secondary
-            )
-            .frame(width: 16, height: 16)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
-          }.frame(width: 80)
+          VoteIcon(vote: value, size: 40)
+            .overlay {
+              if selected {
+                Circle().stroke(.primary.opacity(0.65), lineWidth: 1.5).padding(-3)
+              }
+            }
+            .contentShape(Circle())
         }
-        .buttonStyle(.bordered).controlSize(.large)
+        .buttonStyle(.plain)
+        .accessibilityLabel(value.rawValue)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .help(yes ? "yes · → or f" : "no · ← or d")
       }
@@ -402,7 +460,7 @@ struct MainView: View {
     return VStack(alignment: .leading, spacing: 14) {
       Text("\(n)   \(fresh ? "add person to this photo" : "rename person")").font(.headline)
       TextField("name", text: $s.draft).textFieldStyle(.roundedBorder).onSubmit { s.submitName() }
-      if s.namingError { Text("use a unique name with 1–32 characters.").foregroundStyle(.white) }
+      if s.namingError { Text("use a unique name with 1–32 characters.").foregroundStyle(.primary) }
       HStack {
         Button("cancel") { s.editing = nil }.keyboardShortcut(.cancelAction)
         Spacer()

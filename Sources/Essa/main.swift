@@ -47,7 +47,7 @@ struct EssaApp: App {
       CommandGroup(replacing: .newItem) {
         Button("open folder…") { delegate.session.choose() }.keyboardShortcut("o")
         Button("browse camera…") { delegate.session.browseCamera() }.keyboardShortcut("k")
-        Button("export or import yes…") { delegate.session.requestExport() }.keyboardShortcut("e")
+        Button("export or import picks…") { delegate.session.requestExport() }.keyboardShortcut("e")
       }
       CommandGroup(replacing: .undoRedo) {
         Button("undo") {

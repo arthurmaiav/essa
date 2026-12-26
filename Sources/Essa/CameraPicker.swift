@@ -25,7 +25,7 @@ struct CameraPicker: View {
           }.controlSize(.large)
         }
       }
-      Text("browse previews first. import only your yes picks.").font(.callout).foregroundStyle(
+      Text("browse previews first. import only your picks.").font(.callout).foregroundStyle(
         .secondary)
       HStack {
         Spacer()
