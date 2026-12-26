@@ -5,6 +5,7 @@ package struct CameraIndex {
   package let sourceKey: String
   package private(set) var paths: [URL: [String]] = [:]
   private var groups: [String: [String: [URL]]] = [:]
+  private var changed: Set<String> = []
   private var signatures: [URL: String] = [:]
 
   package init(device: String) {
@@ -31,13 +32,27 @@ package struct CameraIndex {
     let stem = url.deletingPathExtension().lastPathComponent.lowercased()
     let key = (folders + [stem]).joined(separator: "/")
     groups[key, default: [:]][ext == "raf" ? "raw" : "jpeg", default: []].append(url)
+    changed.insert(key)
     paths[url] = parts
     signatures[url] = "\(bytes)-\(date?.timeIntervalSince1970 ?? 0)"
     return url
   }
 
-  package var shots: [Shot] {
-    Library.paired(groups).map { entry in
+  package var shots: [Shot] { makeShots(groups) }
+
+  // Re-pair only the filename stems touched by this batch, including any
+  // previously published JPEG that has just acquired a RAF companion.
+  package mutating func takeChanges() -> [Shot] {
+    let updated = Dictionary(
+      uniqueKeysWithValues: changed.compactMap { key in
+        groups[key].map { (key, $0) }
+      })
+    changed.removeAll(keepingCapacity: true)
+    return makeShots(updated)
+  }
+
+  private func makeShots(_ entries: [String: [String: [URL]]]) -> [Shot] {
+    Library.paired(entries).map { entry in
       // Handles can change on every USB session. Include size and time to avoid
       // inheriting decisions after a card is cleared and numbering restarts.
       let identity = entry.files.map { $0.path + ":" + (signatures[$0] ?? "") }.joined(

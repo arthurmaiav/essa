@@ -10,10 +10,39 @@ final class Camera: NSObject, ObservableObject, @preconcurrency ICDeviceBrowserD
   private let browser = ICDeviceBrowser()
   @Published private(set) var devices: [ICCameraDevice] = []
   @Published private(set) var active: ICCameraDevice?
-  @Published private(set) var status: String?
+  var detected: ((ICCameraDevice) -> Void)?
+  var fuji: ICCameraDevice? {
+    devices.first { $0.usbVendorID == 1227 || $0.name?.lowercased().contains("fujifilm") == true }
+  }
+
+  // Image Capture can report the old path until the next USB connection.
+  // Keep an explicit per-camera choice for reconnects while the app is open.
+  func opensAutomatically(_ camera: ICCameraDevice) -> Bool {
+    guard camera.transportType == ICDeviceTransport.transportTypeUSB.rawValue else { return false }
+    if let id = camera.uuidString,
+      let choice = UserDefaults.standard.object(forKey: "autoOpen." + id) as? Bool
+    {
+      return choice
+    }
+    if let path = camera.autolaunchApplicationPath, !path.isEmpty {
+      return (path as NSString).expandingTildeInPath == Bundle.main.bundlePath
+    }
+    return browser.preferredDevice === camera
+  }
+
+  func setAutomatic(_ enabled: Bool, for camera: ICCameraDevice) {
+    guard camera === active, camera.transportType == ICDeviceTransport.transportTypeUSB.rawValue,
+      let id = camera.uuidString, Bundle.main.bundleURL.pathExtension == "app"
+    else { return }
+    UserDefaults.standard.set(enabled, forKey: "autoOpen." + id)
+    camera.autolaunchApplicationPath = enabled ? Bundle.main.bundlePath : ""
+  }
   private var files: [URL: ICCameraFile] = [:]
-  var connected: (([Shot], String) -> Void)?
-  var disconnected: ((String) -> Void)?
+  var onBatch: (([Shot], String, Bool) -> Void)?
+  private var complete = false
+  private var delivery: Task<Void, Never>?
+  private var started = Date()
+  var disconnected: ((String?) -> Void)?
   var name: String { active?.name?.lowercased() ?? "camera" }
   private var ready = false
   private let diagnostic =
@@ -22,7 +51,7 @@ final class Camera: NSObject, ObservableObject, @preconcurrency ICDeviceBrowserD
 
   private func log(_ text: String) {
     if diagnostic {
-      print(text)
+      print(String(format: "%.2fs ", Date().timeIntervalSince(started)) + text)
       fflush(stdout)
     }
   }
@@ -35,7 +64,6 @@ final class Camera: NSObject, ObservableObject, @preconcurrency ICDeviceBrowserD
   private var token = UUID()
 
   func start() {
-    status = nil
     cache.totalCostLimit = 130 * 1024 * 1024
     browser.delegate = self
     browser.browsedDeviceTypeMask =
@@ -54,6 +82,10 @@ final class Camera: NSObject, ObservableObject, @preconcurrency ICDeviceBrowserD
     let old = active
     active = nil
     ready = false
+    complete = false
+    delivery?.cancel()
+    delivery = nil
+    reported.removeAll()
     files.removeAll()
     token = UUID()
     index = nil
@@ -66,44 +98,39 @@ final class Camera: NSObject, ObservableObject, @preconcurrency ICDeviceBrowserD
     let cancellations = waiting.values
     waiting.removeAll()
     for cancel in cancellations { cancel() }
-    status = nil
     if let old, old.hasOpenSession { old.requestCloseSession() }
     old?.delegate = nil
   }
   func open(_ camera: ICCameraDevice) {
     guard active == nil else { return }
     active = camera
-    status = nil
+    started = Date()
+    log("opening camera")
+    index = CameraIndex(device: camera.uuidString ?? camera.serialNumberString ?? name)
     camera.delegate = self
     // Large cards can take several minutes to enumerate. The user can
     // cancel at any point and an unplug is handled by didRemove.
     camera.requestOpenSession()
   }
-  private func lost(_ device: ICDevice, _ message: String) {
+  private func lost(_ device: ICDevice, _ message: String?) {
     guard active === device else { return }
     log("camera unavailable")
-    let notify = ready
     close()
-    status = message
-    if notify { disconnected?(message) }
+    disconnected?(message)
   }
 
   func deviceBrowser(_ browser: ICDeviceBrowser, didAdd device: ICDevice, moreComing: Bool) {
     guard let camera = device as? ICCameraDevice, !devices.contains(camera) else { return }
     devices.append(camera)
     log("camera detected")
-    // Opening the picker is an explicit user action. Connect only to a Fuji
-    // automatically, leaving phones and other media devices untouched.
-    if camera.usbVendorID == 1227 || camera.name?.lowercased().contains("fujifilm") == true {
-      open(camera)
-    }
+    detected?(camera)
   }
   func deviceBrowser(_ browser: ICDeviceBrowser, didRemove device: ICDevice, moreGoing: Bool) {
     didRemove(device)
   }
   func didRemove(_ device: ICDevice) {
     devices.removeAll { $0 === device }
-    lost(device, "camera disconnected. reconnect to resume.")
+    lost(device, nil)
   }
   func device(_ device: ICDevice, didOpenSessionWithError error: Error?) {
     if let error { lost(device, "couldn’t open camera. " + error.localizedDescription) }
@@ -115,7 +142,31 @@ final class Camera: NSObject, ObservableObject, @preconcurrency ICDeviceBrowserD
     lost(device, "allow access to the camera and try again.")
   }
   func cameraDeviceDidRemoveAccessRestriction(_ device: ICDevice) {}
-  func cameraDevice(_ camera: ICCameraDevice, didAdd items: [ICCameraItem]) {}
+  func cameraDevice(_ camera: ICCameraDevice, didAdd items: [ICCameraItem]) {
+    guard active === camera, !complete else { return }
+    collect(items)
+    scheduleBatch()
+  }
+
+  private func scheduleBatch() {
+    guard !files.isEmpty, delivery == nil else { return }
+    // The first batch appears immediately; coalesce the remaining callbacks.
+    let session = token
+    delivery = Task { [weak self] in
+      if self?.ready == true { try? await Task.sleep(for: .milliseconds(350)) }
+      guard let self, session == self.token, !Task.isCancelled, !self.complete else { return }
+      self.delivery = nil
+      self.publish()
+    }
+  }
+
+  private func publish() {
+    guard let batch = index?.takeChanges(), let source = index?.sourceKey else { return }
+    guard complete || !batch.isEmpty else { return }
+    if !ready { log("first batch: \(batch.count) shots") }
+    ready = true
+    onBatch?(batch, source, complete)
+  }
   func cameraDevice(_ camera: ICCameraDevice, didRemove items: [ICCameraItem]) {}
   func cameraDevice(_ camera: ICCameraDevice, didRenameItems items: [ICCameraItem]) {}
   func cameraDeviceDidChangeCapability(_ camera: ICCameraDevice) {}
@@ -129,14 +180,24 @@ final class Camera: NSObject, ObservableObject, @preconcurrency ICDeviceBrowserD
     for item: ICCameraItem, error: Error?
   ) {}
   func deviceDidBecomeReady(withCompleteContentCatalog device: ICCameraDevice) {
-    guard active === device, !ready else { return }
-    var catalog = CameraIndex(device: device.uuidString ?? device.serialNumberString ?? name)
-    var visited = Set<ObjectIdentifier>()
-    for case let file as ICCameraFile in device.mediaFiles ?? [] {
+    guard active === device, !complete else { return }
+    delivery?.cancel()
+    delivery = nil
+    // Reconcile any files only surfaced in the final catalog.
+    collect(device.mediaFiles ?? [])
+    guard !files.isEmpty else {
+      lost(device, "no jpeg or raf photos found on this camera.")
+      return
+    }
+    complete = true
+    log("scan complete: \(files.count) files")
+    publish()
+  }
+
+  private func collect(_ items: [ICCameraItem]) {
+    for case let file as ICCameraFile in items {
       for item in [file, file.pairedRawImage].compactMap({ $0 }) {
-        guard visited.insert(ObjectIdentifier(item)).inserted,
-          let filename = item.originalFilename ?? item.name
-        else { continue }
+        guard let filename = item.originalFilename ?? item.name else { continue }
         var parent = item.parentFolder
         var path: [String] = []
         while let folder = parent, path.count < 24 {
@@ -144,22 +205,13 @@ final class Camera: NSObject, ObservableObject, @preconcurrency ICDeviceBrowserD
           parent = folder.parentFolder
         }
         guard
-          let url = catalog.add(
+          let url = index?.add(
             folders: path, name: filename, bytes: item.fileSize,
             date: item.fileCreationDate ?? item.creationDate, handle: item.ptpObjectHandle)
         else { continue }
         files[url] = item
       }
     }
-    let shots = catalog.shots
-    guard !shots.isEmpty else {
-      lost(device, "no jpeg or raf photos found on this camera.")
-      return
-    }
-    index = catalog
-    log("camera ready: \(shots.count) shots, \(shots.filter { $0.files.count > 1 }.count) pairs")
-    ready = true
-    connected?(shots, catalog.sourceKey)
   }
 
   // Match one callback, disconnect or deadline to each in-flight operation.
@@ -191,6 +243,10 @@ final class Camera: NSObject, ObservableObject, @preconcurrency ICDeviceBrowserD
     let large: Bool
     let result: CheckedContinuation<CGImage?, Never>
     var key: NSString { "\(large)-\(shot.id)" as NSString }
+  }
+
+  func cachedPreview(_ shot: Shot, large: Bool) -> CGImage? {
+    cache.object(forKey: "\(large)-\(shot.id)" as NSString)
   }
 
   func preview(_ shot: Shot, large: Bool) async -> CGImage? {
@@ -300,7 +356,7 @@ final class Camera: NSObject, ObservableObject, @preconcurrency ICDeviceBrowserD
   func download(_ selected: [URL], to destination: URL, advance: (Int) -> Void) async throws -> (
     URL, [URL: URL]
   ) {
-    guard ready, let index, !selected.isEmpty else { throw CameraError.disconnected }
+    guard ready, complete, let index, !selected.isEmpty else { throw CameraError.disconnected }
     let session = token
     let folder = try Library.outputFolder(in: destination)
     var copies: [URL: URL] = [:]

@@ -45,6 +45,15 @@ package struct Review {
   package private(set) var no = 0
   package private(set) var total = 0
   package var catalog: Catalog
+  private var slots: [URL: Int] = [:]
+  private var advanceWhenAvailable = false
+  private var pendingResume: String?
+
+  package mutating func stayHere() {
+    pendingResume = nil
+    advanceWhenAvailable = false
+  }
+
   private var history: [(index: Int, old: Mark, filter: Decision, person: Int?)] = []
   package var canUndo: Bool { !history.isEmpty }
   package var selection: Shot? { visible.isEmpty ? nil : shots[current] }
@@ -61,13 +70,61 @@ package struct Review {
   package mutating func load(_ items: [Shot], sourceKey: String) {
     shots = items
     history.removeAll()
+    slots.removeAll()
+    pendingResume = items.isEmpty ? catalog.positions[sourceKey] : nil
+    advanceWhenAvailable = false
     filter = .all
     person = nil
     current = items.firstIndex { $0.id == catalog.positions[sourceKey] } ?? 0
     rebuild()
   }
+  // Keep each published slot stable: the selection, filmstrip and undo stack
+  // refer to indices, even when the camera sends files out of name order.
+  package mutating func receive(_ batch: [Shot], sourceKey: String) {
+    guard !batch.isEmpty else { return }
+    let oldEnd = visible.last
+    for item in batch {
+      let index: Int
+      if let existing = item.files.compactMap({ slots[$0] }).first {
+        index = existing
+        let oldID = shots[index].id
+        if oldID != item.id {
+          // A pair has a different permanent id from either partial file.
+          // Merge prior saved choices with work done during this scan.
+          let saved = catalog.marks[item.id] ?? Mark()
+          let partial = catalog.marks.removeValue(forKey: oldID) ?? Mark()
+          var merged = saved
+          if let vote = partial.vote { merged.vote = vote }
+          merged.people.formUnion(partial.people)
+          if merged != Mark() { catalog.marks[item.id] = merged }
+          for j in history.indices where history[j].index == index {
+            let old = history[j].old
+            history[j].old.vote = old.vote ?? saved.vote
+            history[j].old.people.formUnion(saved.people)
+          }
+          if catalog.positions[sourceKey] == oldID { catalog.positions[sourceKey] = item.id }
+          shots[index] = item
+        }
+      } else {
+        index = shots.count
+        shots.append(item)
+      }
+      for file in item.files { slots[file] = index }
+      if item.id == pendingResume {
+        current = index
+        pendingResume = nil
+      }
+    }
+    rebuild()
+    if advanceWhenAvailable, let end = oldEnd, let next = visible.first(where: { $0 > end }) {
+      current = next
+      advanceWhenAvailable = false
+    }
+  }
+
   package func mark(_ i: Int) -> Mark { catalog.marks[shots[i].id] ?? Mark() }
   package mutating func show(_ decision: Decision, person: Int?) {
+    stayHere()
     self.person = person
     filter = decision
     rebuild()
@@ -88,9 +145,11 @@ package struct Review {
     if !visible.contains(current) { current = visible.first ?? 0 }
   }
   package mutating func select(_ index: Int) {
+    stayHere()
     if visible.contains(index) { current = index }
   }
   package mutating func move(_ delta: Int) {
+    stayHere()
     let offset = position - 1 + delta
     if visible.indices.contains(offset) { current = visible[offset] }
   }
@@ -106,6 +165,8 @@ package struct Review {
     var new = mark(current)
     let old = new.vote
     let offset = position - 1
+    pendingResume = nil
+    advanceWhenAvailable = current == visible.last && filter == .all
     new.vote = value
     record(new)
     if old != value {
@@ -120,6 +181,7 @@ package struct Review {
   }
   package mutating func toggle(_ n: Int) {
     guard selection != nil, catalog.names[n] != nil else { return }
+    stayHere()
     var value = mark(current)
     if !value.people.insert(n).inserted { value.people.remove(n) }
     record(value)

@@ -1,4 +1,5 @@
 import AppKit
+import ImageCaptureCore
 import ReviewCore
 import SwiftUI
 
@@ -9,31 +10,69 @@ final class Session: ObservableObject {
   let camera = Camera()
   @Published var cameraPicker = false
   @Published private(set) var cameraKey: String?
+  @Published private(set) var scanning = false
   var usingCamera: Bool { cameraKey != nil }
   var hasSource: Bool { usingCamera || folder != nil }
   private var sourceKey: String? { cameraKey ?? folder?.path }
 
+  var openingCamera: Bool { scanning && !usingCamera }
+  private weak var pendingCamera: ICCameraDevice?
+
   func browseCamera() {
     guard !modal, !blocked, !usingCamera else { return }
-    camera.connected = { [weak self] shots, key in
-      guard let self, self.cameraPicker else { return }
-      self.folder = nil
-      self.cameraKey = key
-      self.review.load(shots, sourceKey: key)
-      self.generation += 1
-      self.grid = false
-      self.beforeDone = nil
-      self.zoom = false
-      self.cameraPicker = false
-      self.save()
+    if let fuji = camera.fuji { connect(fuji) } else { cameraPicker = true }
+  }
+
+  func connect(_ device: ICCameraDevice) {
+    guard !usingCamera, !scanning, !blocked, camera.devices.contains(device) else { return }
+    pendingCamera = nil
+    cameraPicker = false
+    scanning = true
+    camera.open(device)
+  }
+
+  func connectIfAvailable() {
+    guard !modal, !usingCamera, let device = pendingCamera else { return }
+    pendingCamera = nil
+    connect(device)
+  }
+
+  private func watchCameras() {
+    camera.detected = { [weak self] device in
+      guard let self, !self.usingCamera, !self.openingCamera else { return }
+      if self.cameraPicker {
+        if let fuji = self.camera.fuji { self.connect(fuji) }
+      } else if self.camera.opensAutomatically(device) {
+        // Let a folder scan, copy or modal interaction finish first.
+        self.pendingCamera = device
+        self.connectIfAvailable()
+      }
+    }
+    camera.onBatch = { [weak self] shots, key, complete in
+      guard let self else { return }
+      if self.openingCamera {
+        self.folder = nil
+        self.cameraKey = key
+        self.review.load([], sourceKey: key)
+        self.generation += 1
+        self.grid = false
+        self.beforeDone = nil
+        self.zoom = false
+      }
+      guard self.cameraKey == key else { return }
+      self.scanning = !complete
+      self.review.receive(shots, sourceKey: key)
+      if complete { self.save() }
     }
     camera.disconnected = { [weak self] reason in self?.leaveCamera(reason) }
-    cameraPicker = true
     camera.start()
   }
 
   func leaveCamera(_ message: String? = nil) {
-    camera.stop()
+    camera.close()
+    scanning = false
+    if busy == nil { error = message }
+    guard usingCamera else { return }
     cameraKey = nil
     exporting = false
     pendingExport = []
@@ -42,7 +81,7 @@ final class Session: ObservableObject {
     beforeDone = nil
     generation += 1
     review = Review(catalog: review.catalog)
-    if busy == nil { error = message }
+    save()
   }
 
   @Published var grid = false
@@ -52,7 +91,8 @@ final class Session: ObservableObject {
   @Published var draft = ""
   @Published var namingError = false
   @Published var exporting = false
-  private var pendingExport: [URL] = []
+  @Published private var pendingExport: [URL] = []
+  @Published private var choosing = false
   @Published var zoom = false
   @Published var peopleOpen = false
   @Published var generation = 0
@@ -61,7 +101,8 @@ final class Session: ObservableObject {
   var keys: [Int] { review.catalog.names.keys.sorted() }
   var free: Int? { (1...9).first { review.catalog.names[$0] == nil } }
   var modal: Bool {
-    cameraPicker || busy != nil || editing != nil || exporting || error != nil || peopleOpen
+    openingCamera || cameraPicker || busy != nil || editing != nil || exporting || error != nil
+      || peopleOpen || choosing || !pendingExport.isEmpty
   }
   var picks: [Shot] {
     review.visible.filter { review.mark($0).vote == .yes }.map { review.shots[$0] }
@@ -83,6 +124,8 @@ final class Session: ObservableObject {
   }
 
   func start() {
+    guard !blocked else { return }
+    watchCameras()
     if CommandLine.arguments.contains("--browse-camera") {
       Task {
         await Task.yield()
@@ -90,7 +133,7 @@ final class Session: ObservableObject {
       }
       return
     }
-    guard !blocked, let last = review.catalog.folders.first,
+    guard !openingCamera, let last = review.catalog.folders.first,
       FileManager.default.fileExists(atPath: last.path)
     else { return }
     open(last)
@@ -124,6 +167,8 @@ final class Session: ObservableObject {
 
   func choose() {
     guard !modal else { return }
+    choosing = true
+    defer { choosing = false }
     let panel = NSOpenPanel()
     panel.canChooseDirectories = true
     panel.canChooseFiles = false
@@ -145,7 +190,8 @@ final class Session: ObservableObject {
           return
         }
         if usingCamera {
-          camera.stop()
+          camera.close()
+          scanning = false
           cameraKey = nil
         }
         generation += 1
@@ -199,6 +245,7 @@ final class Session: ObservableObject {
     zoom = false
   }
   func toggleGrid(_ new: Bool) {
+    review.stayHere()
     beforeDone = nil
     grid = new
     zoom = false
@@ -210,6 +257,7 @@ final class Session: ObservableObject {
     save()
   }
   func edit(_ number: Int) {
+    review.stayHere()
     peopleOpen = false
     draft = review.catalog.names[number] ?? ""
     namingError = false
@@ -236,7 +284,7 @@ final class Session: ObservableObject {
     }
   }
   func requestExport() {
-    guard !modal, review.yes > 0 else { return }
+    guard !modal, !scanning, review.yes > 0 else { return }
     if !done { toggleDone() }
     exporting = true
   }
@@ -250,7 +298,9 @@ final class Session: ObservableObject {
     pendingExport = []
     guard hasSource, !files.isEmpty else { return }
     let originalGeneration = generation
+    choosing = true
     Task {
+      defer { choosing = false }
       let panel = NSOpenPanel()
       panel.canChooseDirectories = true
       panel.canChooseFiles = false

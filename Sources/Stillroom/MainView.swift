@@ -1,3 +1,4 @@
+import ImageCaptureCore
 import ReviewCore
 import SwiftUI
 
@@ -34,7 +35,9 @@ struct MainView: View {
   var body: some View {
     ZStack {
       base.ignoresSafeArea()
-      if !s.hasSource {
+      if s.openingCamera {
+        Label(s.camera.name, systemImage: "camera").foregroundStyle(soft)
+      } else if !s.hasSource {
         VStack(spacing: 18) {
           Image(systemName: "camera.aperture").font(.system(size: 54, weight: .light))
             .foregroundStyle(gold)
@@ -72,11 +75,14 @@ struct MainView: View {
                 Photo(
                   shot: shot, generation: s.generation, pixels: s.zoom ? 4800 : 2400, fill: false,
                   next: r.position < r.visible.count ? r.shots[r.visible[r.position]] : nil,
-                  camera: s.usingCamera ? s.camera : nil
+                  camera: s.usingCamera ? s.camera : nil, scanning: s.scanning
                 )
                 .scaleEffect(s.zoom ? 2 : 1).clipped()
                 .contentShape(Rectangle())
-                .onTapGesture(count: 2) { s.zoom.toggle() }
+                .onTapGesture(count: 2) {
+                  s.review.stayHere()
+                  s.zoom.toggle()
+                }
                 .help("\(shot.name.lowercased()) · \(shot.format) · double-click to zoom")
                 tagBar
                 actions
@@ -96,6 +102,14 @@ struct MainView: View {
         }.allowsHitTesting(true)
       }
     }
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      if s.scanning, let device = s.camera.active {
+        CameraProgress(device: device, count: s.usingCamera ? r.shots.count : 0) {
+          s.leaveCamera()
+        }
+      }
+    }
+    .onChange(of: s.modal) { _, modal in if !modal { s.connectIfAvailable() } }
     .overlay { if dropping { RoundedRectangle(cornerRadius: 12).stroke(gold, lineWidth: 3) } }
     .dropDestination(for: URL.self) { urls, _ in
       guard let url = urls.first, !s.modal else { return false }
@@ -114,8 +128,8 @@ struct MainView: View {
     .sheet(isPresented: Binding(get: { s.editing != nil }, set: { if !$0 { s.editing = nil } })) {
       nameSheet
     }
-    .sheet(isPresented: $s.cameraPicker, onDismiss: { if !s.usingCamera { s.camera.stop() } }) {
-      CameraPicker(camera: s.camera) { s.cameraPicker = false }
+    .sheet(isPresented: $s.cameraPicker) {
+      CameraPicker(camera: s.camera, connect: s.connect) { s.cameraPicker = false }
     }
     .sheet(isPresented: $s.exporting, onDismiss: s.exportSheetClosed) { exportSheet }
     .tint(gold)
@@ -125,6 +139,17 @@ struct MainView: View {
     Menu {
       Button("open folder…") { s.choose() }
       if s.usingCamera {
+        if let camera = s.camera.active,
+          camera.transportType == ICDeviceTransport.transportTypeUSB.rawValue,
+          camera.uuidString != nil
+        {
+          Toggle(
+            "open on connection",
+            isOn: Binding(
+              get: { s.camera.opensAutomatically(camera) },
+              set: { s.camera.setAutomatic($0, for: camera) }
+            ))
+        }
         Button("close camera") { s.leaveCamera() }
       } else {
         Button("browse camera…") { s.browseCamera() }
@@ -208,7 +233,11 @@ struct MainView: View {
       if s.done && r.yes > 0 {
         Button("\(s.usingCamera ? "import" : "export") \(r.yes)…") { s.requestExport() }
           .buttonStyle(
-            SoftButton(active: true, tinted: true))
+            SoftButton(active: true, tinted: true)
+          )
+          .disabled(s.scanning)
+          .opacity(s.scanning ? 0.45 : 1)
+          .help(s.scanning ? "waiting for all jpeg and raf pairs" : "copy keepers")
       }
     }.lineLimit(1).padding(.horizontal, compact ? 10 : 18).frame(height: 62)
   }
@@ -229,7 +258,7 @@ struct MainView: View {
                 .overlay {
                   Photo(
                     shot: shot, generation: s.generation, pixels: grid ? 650 : 300,
-                    camera: s.usingCamera ? s.camera : nil)
+                    camera: s.usingCamera ? s.camera : nil, scanning: s.scanning)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay(alignment: .topTrailing) {

@@ -47,6 +47,7 @@ struct Photo: View {
   var fill = true
   var next: Shot?
   var camera: Camera?
+  var scanning = false
   @State private var frame: CGImage?
   @State private var failed = false
 
@@ -66,14 +67,24 @@ struct Photo: View {
       .frame(width: proxy.size.width, height: proxy.size.height)
       .clipped()
     }
-    .task(id: "\(generation)/\(shot.id)/\(pixels)", priority: fill ? .utility : .userInitiated) {
+    .task(
+      id: "\(generation)/\(shot.id)/\(pixels)/\(scanning)",
+      priority: fill ? .utility : .userInitiated
+    ) {
       failed = false
       frame = nil
       if !shot.preview.isFileURL {
+        // Use a warm filmstrip preview immediately while fetching the larger frame.
+        if !fill {
+          frame =
+            camera?.cachedPreview(shot, large: true) ?? camera?.cachedPreview(shot, large: false)
+        }
         let preview = await camera?.preview(shot, large: !fill)
         guard !Task.isCancelled else { return }
-        frame = preview
-        failed = preview == nil
+        frame = preview ?? frame
+        // Some devices defer requests until enumeration finishes. The changed
+        // scan state restarts this task and retries any uncached requests.
+        failed = frame == nil && !scanning
         return
       }
       let result = await (fill ? Decoder.small : Decoder.large).image(
