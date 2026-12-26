@@ -22,6 +22,44 @@ private struct VoteIcon: View {
   }
 }
 
+// Draw the track as well as the selection. macOS can omit the toolbar
+// background, and the system segmented picker tints both vote symbols alike.
+private struct ToolbarSegments<Value: Hashable, Content: View>: View {
+  let options: [Value]
+  let selection: Value
+  let select: (Value) -> Void
+  @ViewBuilder let label: (Value) -> Content
+  @Environment(\.colorScheme) private var scheme
+
+  var body: some View {
+    HStack(spacing: 0) {
+      ForEach(options, id: \.self) { value in
+        let selected = value == selection
+        Button {
+          if !selected { select(value) }
+        } label: {
+          label(value)
+            .frame(width: 38, height: 26)
+            .background {
+              if selected {
+                Capsule()
+                  .fill(Color.white.opacity(scheme == .dark ? 0.18 : 1))
+                  .shadow(color: .black.opacity(0.12), radius: 1, y: 1)
+              }
+            }
+            .contentShape(Rectangle())
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+      }
+    }
+    .buttonStyle(.plain)
+    .padding(3)
+    .background(.primary.opacity(0.09), in: Capsule())
+    .fixedSize()
+    .accessibilityElement(children: .contain)
+  }
+}
+
 struct MainView: View {
   @ObservedObject var s: Session
   private var r: Review { s.review }
@@ -92,11 +130,15 @@ struct MainView: View {
               .menuStyle(.borderlessButton)
               .tint(.primary)
               .frame(maxWidth: 112)
-            Picker("view", selection: Binding(get: { s.grid }, set: s.toggleGrid)) {
-              Label("single photo", systemImage: "rectangle").tag(false)
-              Label("grid", systemImage: "square.grid.2x2").tag(true)
+            ToolbarSegments(options: [false, true], selection: s.grid, select: s.toggleGrid) {
+              grid in
+              Label(
+                grid ? "grid" : "single photo", systemImage: grid ? "square.grid.2x2" : "rectangle"
+              )
+              .labelStyle(.iconOnly)
             }
-            .labelsHidden().pickerStyle(.segmented).fixedSize().help("switch view · space")
+            .accessibilityLabel("view")
+            .help("switch view · space")
           }
           .padding(.leading, 10)
           .padding(.trailing, 6)
@@ -104,32 +146,21 @@ struct MainView: View {
           .disabled(s.busy != nil)
         }
         ToolbarItem(placement: .principal) {
-          // A segmented picker tints both symbols alike in the macOS toolbar.
-          HStack(spacing: 3) {
-            ForEach(Decision.allCases, id: \.self) { value in
-              let selected = value == r.filter
-              Button {
-                s.show(value, person: r.person)
-              } label: {
-                Group {
-                  if value == .all {
-                    Text("all").fontWeight(.medium)
-                  } else {
-                    voteSymbol(value)
-                  }
-                }
-                .frame(width: 38, height: 26)
-                .background(.primary.opacity(selected ? 0.13 : 0), in: Capsule())
-                .contentShape(Rectangle())
+          ToolbarSegments(
+            options: Decision.allCases, selection: r.filter,
+            select: { s.show($0, person: r.person) }
+          ) { value in
+            Group {
+              if value == .all {
+                Text("all").fontWeight(.medium)
+              } else {
+                voteSymbol(value)
               }
-              .accessibilityLabel(value.rawValue)
-              .accessibilityAddTraits(selected ? .isSelected : [])
-              .help("show \(value.rawValue)")
             }
+            .help("show \(value.rawValue)")
           }
-          .padding(3)
-          .buttonStyle(.plain)
-          .fixedSize()
+          .padding(.horizontal, 3)
+          .accessibilityLabel("filter")
           .disabled(s.busy != nil)
         }
         ToolbarItem(placement: .primaryAction) {
