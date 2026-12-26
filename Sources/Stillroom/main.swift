@@ -22,6 +22,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
     }
     do {
       try session.flush()
+      session.camera.stop()
       return .terminateNow
     } catch {
       let alert = NSAlert(error: error)
@@ -46,7 +47,8 @@ struct StillroomApp: App {
     .commands {
       CommandGroup(replacing: .newItem) {
         Button("open folder…") { delegate.session.choose() }.keyboardShortcut("o")
-        Button("export yes…") { delegate.session.requestExport() }.keyboardShortcut("e")
+        Button("browse camera…") { delegate.session.browseCamera() }.keyboardShortcut("k")
+        Button("export or import yes…") { delegate.session.requestExport() }.keyboardShortcut("e")
       }
       CommandGroup(replacing: .undoRedo) {
         Button("undo") {

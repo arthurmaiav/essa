@@ -46,6 +46,7 @@ struct Photo: View {
   let pixels: Int
   var fill = true
   var next: Shot?
+  var camera: Camera?
   @State private var frame: CGImage?
   @State private var failed = false
 
@@ -68,6 +69,13 @@ struct Photo: View {
     .task(id: "\(generation)/\(shot.id)/\(pixels)", priority: fill ? .utility : .userInitiated) {
       failed = false
       frame = nil
+      if !shot.preview.isFileURL {
+        let preview = await camera?.preview(shot, large: !fill)
+        guard !Task.isCancelled else { return }
+        frame = preview
+        failed = preview == nil
+        return
+      }
       let result = await (fill ? Decoder.small : Decoder.large).image(
         shot, pixels: pixels, generation: generation)
       guard !Task.isCancelled else { return }

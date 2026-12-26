@@ -34,13 +34,21 @@ struct MainView: View {
   var body: some View {
     ZStack {
       base.ignoresSafeArea()
-      if s.folder == nil {
+      if !s.hasSource {
         VStack(spacing: 18) {
           Image(systemName: "camera.aperture").font(.system(size: 54, weight: .light))
             .foregroundStyle(gold)
           Text("stillroom").font(.system(size: 28, weight: .semibold)).tracking(-1)
           Text("drop a photo folder here").foregroundStyle(soft)
-          Button("open folder…") { s.choose() }.buttonStyle(SoftButton(active: true, tinted: true))
+          HStack(spacing: 10) {
+            Button("open folder…") { s.choose() }.buttonStyle(SoftButton())
+            Button {
+              s.browseCamera()
+            } label: {
+              Label("browse camera", systemImage: "camera")
+            }
+            .buttonStyle(SoftButton(active: true, tinted: true))
+          }
           if !r.catalog.folders.isEmpty { folderMenu }
           Text("jpeg  ·  raf  ·  raw + jpeg").font(.caption).foregroundStyle(soft)
         }
@@ -63,7 +71,8 @@ struct MainView: View {
               VStack(spacing: 11) {
                 Photo(
                   shot: shot, generation: s.generation, pixels: s.zoom ? 4800 : 2400, fill: false,
-                  next: r.position < r.visible.count ? r.shots[r.visible[r.position]] : nil
+                  next: r.position < r.visible.count ? r.shots[r.visible[r.position]] : nil,
+                  camera: s.usingCamera ? s.camera : nil
                 )
                 .scaleEffect(s.zoom ? 2 : 1).clipped()
                 .contentShape(Rectangle())
@@ -105,6 +114,9 @@ struct MainView: View {
     .sheet(isPresented: Binding(get: { s.editing != nil }, set: { if !$0 { s.editing = nil } })) {
       nameSheet
     }
+    .sheet(isPresented: $s.cameraPicker, onDismiss: { if !s.usingCamera { s.camera.stop() } }) {
+      CameraPicker(camera: s.camera) { s.cameraPicker = false }
+    }
     .sheet(isPresented: $s.exporting, onDismiss: s.exportSheetClosed) { exportSheet }
     .tint(gold)
   }
@@ -112,6 +124,11 @@ struct MainView: View {
   private var folderMenu: some View {
     Menu {
       Button("open folder…") { s.choose() }
+      if s.usingCamera {
+        Button("close camera") { s.leaveCamera() }
+      } else {
+        Button("browse camera…") { s.browseCamera() }
+      }
       if let folder = s.folder {
         Button("refresh folder") { s.open(folder) }
         Button("show in finder") { NSWorkspace.shared.open(folder) }
@@ -123,12 +140,19 @@ struct MainView: View {
         }
       }
     } label: {
-      Label(s.folder?.lastPathComponent.lowercased() ?? "recent folders", systemImage: "folder")
-        .lineLimit(1)
+      Label(
+        s.usingCamera
+          ? s.camera.name : s.folder?.lastPathComponent.lowercased() ?? "recent folders",
+        systemImage: s.usingCamera ? "camera" : "folder"
+      )
+      .lineLimit(1)
     }
     .menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true)
     .frame(maxWidth: 126)
-    .help(s.folder?.path.lowercased() ?? "recent folders")
+    .help(
+      s.usingCamera
+        ? "camera previews · originals stay on the card"
+        : s.folder?.path.lowercased() ?? "recent folders")
   }
 
   private func topBar(compact: Bool) -> some View {
@@ -182,8 +206,9 @@ struct MainView: View {
       .buttonStyle(SoftButton(quiet: true)).disabled(!r.canUndo).help("undo · ⌘z")
       Button(s.done ? "back" : "done") { s.toggleDone() }.buttonStyle(SoftButton())
       if s.done && r.yes > 0 {
-        Button("export \(r.yes)…") { s.requestExport() }.buttonStyle(
-          SoftButton(active: true, tinted: true))
+        Button("\(s.usingCamera ? "import" : "export") \(r.yes)…") { s.requestExport() }
+          .buttonStyle(
+            SoftButton(active: true, tinted: true))
       }
     }.lineLimit(1).padding(.horizontal, compact ? 10 : 18).frame(height: 62)
   }
@@ -201,7 +226,11 @@ struct MainView: View {
               s.select(index)
             } label: {
               Color.black.opacity(0.25).aspectRatio(1.5, contentMode: .fit)
-                .overlay { Photo(shot: shot, generation: s.generation, pixels: grid ? 650 : 300) }
+                .overlay {
+                  Photo(
+                    shot: shot, generation: s.generation, pixels: grid ? 650 : 300,
+                    camera: s.usingCamera ? s.camera : nil)
+                }
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay(alignment: .topTrailing) {
                   if let vote = mark.vote, !s.done {
@@ -345,7 +374,7 @@ struct MainView: View {
     let picks = s.picks
     let files = format.files(picks)
     return VStack(alignment: .leading, spacing: 14) {
-      Text("export keepers").font(.title3.weight(.medium))
+      Text(s.usingCamera ? "import keepers" : "export keepers").font(.title3.weight(.medium))
       Picker("format", selection: $format) {
         ForEach(Library.Format.allCases, id: \.self) { value in Text(value.rawValue).tag(value) }
       }.pickerStyle(.segmented).labelsHidden()
@@ -355,8 +384,12 @@ struct MainView: View {
       if files.count < picks.count {
         Text("some picks have no matching file in this format.").foregroundStyle(gold)
       }
-      Text("copies keep the original filenames and subfolders. your originals stay in place.")
-        .fixedSize(horizontal: false, vertical: true)
+      Text(
+        s.usingCamera
+          ? "only these originals will be copied. nothing is deleted from your camera."
+          : "copies keep the original filenames and subfolders. your originals stay in place."
+      )
+      .fixedSize(horizontal: false, vertical: true)
       HStack {
         Button("cancel") { s.exporting = false }.keyboardShortcut(.cancelAction)
         Spacer()

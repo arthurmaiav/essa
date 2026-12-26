@@ -52,14 +52,18 @@ package struct Review {
   package init(catalog: Catalog = Catalog()) { self.catalog = catalog }
 
   package mutating func load(_ items: [Shot], folder: URL) {
+    load(items, sourceKey: folder.path)
+    catalog.folders.removeAll { $0 == folder }
+    catalog.folders.insert(folder, at: 0)
+    catalog.folders = Array(catalog.folders.prefix(20))
+  }
+
+  package mutating func load(_ items: [Shot], sourceKey: String) {
     shots = items
     history.removeAll()
     filter = .all
     person = nil
-    current = items.firstIndex { $0.id == catalog.positions[folder.path] } ?? 0
-    catalog.folders.removeAll { $0 == folder }
-    catalog.folders.insert(folder, at: 0)
-    catalog.folders = Array(catalog.folders.prefix(20))
+    current = items.firstIndex { $0.id == catalog.positions[sourceKey] } ?? 0
     rebuild()
   }
   package func mark(_ i: Int) -> Mark { catalog.marks[shots[i].id] ?? Mark() }

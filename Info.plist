@@ -8,8 +8,10 @@
   <key>CFBundleExecutable</key><string>stillroom</string>
   <key>CFBundleIconFile</key><string>stillroom</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>1</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>view photos on your connected camera or memory card and copy only the picks you choose.</string>
+  <key>NSCameraUsageDescription</key><string>browse previews on your connected camera and import only the photos you choose.</string>
+  <key>CFBundleVersion</key><string>3</string>
+  <key>CFBundleShortVersionString</key><string>0.2.0</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>

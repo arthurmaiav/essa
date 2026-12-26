@@ -6,6 +6,45 @@ import SwiftUI
 final class Session: ObservableObject {
   @Published var review: Review
   @Published var folder: URL?
+  let camera = Camera()
+  @Published var cameraPicker = false
+  @Published private(set) var cameraKey: String?
+  var usingCamera: Bool { cameraKey != nil }
+  var hasSource: Bool { usingCamera || folder != nil }
+  private var sourceKey: String? { cameraKey ?? folder?.path }
+
+  func browseCamera() {
+    guard !modal, !blocked, !usingCamera else { return }
+    camera.connected = { [weak self] shots, key in
+      guard let self, self.cameraPicker else { return }
+      self.folder = nil
+      self.cameraKey = key
+      self.review.load(shots, sourceKey: key)
+      self.generation += 1
+      self.grid = false
+      self.beforeDone = nil
+      self.zoom = false
+      self.cameraPicker = false
+      self.save()
+    }
+    camera.disconnected = { [weak self] reason in self?.leaveCamera(reason) }
+    cameraPicker = true
+    camera.start()
+  }
+
+  func leaveCamera(_ message: String? = nil) {
+    camera.stop()
+    cameraKey = nil
+    exporting = false
+    pendingExport = []
+    editing = nil
+    peopleOpen = false
+    beforeDone = nil
+    generation += 1
+    review = Review(catalog: review.catalog)
+    if busy == nil { error = message }
+  }
+
   @Published var grid = false
   @Published var busy: String?
   @Published var error: String?
@@ -21,7 +60,9 @@ final class Session: ObservableObject {
   var done: Bool { beforeDone != nil }
   var keys: [Int] { review.catalog.names.keys.sorted() }
   var free: Int? { (1...9).first { review.catalog.names[$0] == nil } }
-  var modal: Bool { busy != nil || editing != nil || exporting || error != nil || peopleOpen }
+  var modal: Bool {
+    cameraPicker || busy != nil || editing != nil || exporting || error != nil || peopleOpen
+  }
   var picks: [Shot] {
     review.visible.filter { review.mark($0).vote == .yes }.map { review.shots[$0] }
   }
@@ -42,6 +83,13 @@ final class Session: ObservableObject {
   }
 
   func start() {
+    if CommandLine.arguments.contains("--browse-camera") {
+      Task {
+        await Task.yield()
+        browseCamera()
+      }
+      return
+    }
     guard !blocked, let last = review.catalog.folders.first,
       FileManager.default.fileExists(atPath: last.path)
     else { return }
@@ -50,7 +98,9 @@ final class Session: ObservableObject {
 
   func save() {
     guard !blocked else { return }
-    if let folder, let photo = review.selection { review.catalog.positions[folder.path] = photo.id }
+    if let sourceKey, let photo = review.selection {
+      review.catalog.positions[sourceKey] = photo.id
+    }
     pending?.cancel()
     let snapshot = review.catalog
     let url = storage
@@ -93,6 +143,10 @@ final class Session: ObservableObject {
         guard !items.isEmpty else {
           error = "no jpeg or raf photos found. choose a folder that contains photos."
           return
+        }
+        if usingCamera {
+          camera.stop()
+          cameraKey = nil
         }
         generation += 1
         folder = url
@@ -194,15 +248,41 @@ final class Session: ObservableObject {
   func exportSheetClosed() {
     let files = pendingExport
     pendingExport = []
-    guard let folder, !files.isEmpty else { return }
+    guard hasSource, !files.isEmpty else { return }
+    let originalGeneration = generation
     Task {
       let panel = NSOpenPanel()
       panel.canChooseDirectories = true
       panel.canChooseFiles = false
       panel.canCreateDirectories = true
       panel.message = "copies will go in a new “stillroom picks” folder here."
-      panel.prompt = "copy \(files.count) \(files.count == 1 ? "file" : "files")"
+      panel.prompt =
+        "\(usingCamera ? "import" : "copy") \(files.count) \(files.count == 1 ? "file" : "files")"
       guard panel.runModal() == .OK, let destination = panel.url else { return }
+      guard generation == originalGeneration else { return }
+      if usingCamera {
+        busy = "importing from camera…"
+        defer { busy = nil }
+        do {
+          let (result, copies) = try await camera.download(files, to: destination) { count in
+            self.busy = "importing \(count) of \(files.count)…"
+          }
+          // Carry decisions across to the local copy without touching its metadata.
+          for shot in picks {
+            if let file = shot.files.compactMap({ copies[$0] }).first {
+              review.catalog.marks[Library.localID(file)] = review.catalog.marks[shot.id]
+            }
+          }
+          review.catalog.folders.insert(result, at: 0)
+          save()
+          NSWorkspace.shared.activateFileViewerSelecting([result])
+        } catch {
+          self.error =
+            "import stopped. some files may already have copied. " + error.localizedDescription
+        }
+        return
+      }
+      guard let folder else { return }
       busy = "copying originals…"
       defer { busy = nil }
       do {
@@ -222,7 +302,7 @@ final class Session: ObservableObject {
   }
 
   func handle(_ event: NSEvent) -> Bool {
-    guard !modal, folder != nil, NSApp.keyWindow?.isMainWindow == true,
+    guard !modal, hasSource, NSApp.keyWindow?.isMainWindow == true,
       event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
       !(NSApp.keyWindow?.firstResponder is NSTextView)
     else { return false }

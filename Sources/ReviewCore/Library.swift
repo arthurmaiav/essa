@@ -15,6 +15,13 @@ package struct Shot: Identifiable, Equatable, Sendable {
 package enum Library {
   static let marker = ".stillroom-export"
 
+  package static func localID(_ url: URL) -> String {
+    let base = url.deletingPathExtension()
+    return base.deletingLastPathComponent().appendingPathComponent(
+      base.lastPathComponent.lowercased()
+    ).path
+  }
+
   package static func scan(_ root: URL) throws -> [Shot] {
     let fm = FileManager.default
     var readError: Error?
@@ -41,13 +48,14 @@ package enum Library {
       }
       let ext = url.pathExtension.lowercased()
       guard props.isRegularFile == true, ["jpg", "jpeg", "raf"].contains(ext) else { continue }
-      let base = url.deletingPathExtension()
-      let key = base.deletingLastPathComponent().appendingPathComponent(
-        base.lastPathComponent.lowercased()
-      ).path
+      let key = localID(url)
       groups[key, default: [:]][ext == "raf" ? "raw" : "jpeg", default: []].append(url)
     }
     if let readError { throw readError }
+    return paired(groups)
+  }
+
+  static func paired(_ groups: [String: [String: [URL]]]) -> [Shot] {
     var shots: [Shot] = []
     for (key, group) in groups {
       let j = (group["jpeg"] ?? []).sorted { $0.path < $1.path }
@@ -76,18 +84,11 @@ package enum Library {
   ) throws -> URL {
     let fm = FileManager.default
     guard !files.isEmpty else { throw CocoaError(.fileNoSuchFile) }
-    var folder = destination.appendingPathComponent("stillroom picks")
-    var n = 1
-    while fm.fileExists(atPath: folder.path) {
-      n += 1
-      folder = destination.appendingPathComponent("stillroom picks \(n)")
-    }
-    try fm.createDirectory(at: folder, withIntermediateDirectories: false)
-    try Data().write(to: folder.appendingPathComponent(marker))
+    let folder = try outputFolder(in: destination)
     let prefix = root.standardizedFileURL.pathComponents
     for (index, file) in files.enumerated() {
       let path = file.standardizedFileURL.pathComponents
-      guard path.starts(with: prefix), path.count > prefix.count,
+      guard file.isFileURL, path.starts(with: prefix), path.count > prefix.count,
         try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
       else { throw CocoaError(.fileReadUnknown) }
       let target = path.dropFirst(prefix.count).reduce(folder) { $0.appendingPathComponent($1) }
@@ -96,6 +97,19 @@ package enum Library {
       try fm.copyItem(at: file, to: target)
       progress(index + 1)
     }
+    return folder
+  }
+
+  package static func outputFolder(in destination: URL) throws -> URL {
+    let fm = FileManager.default
+    var folder = destination.appendingPathComponent("stillroom picks")
+    var n = 1
+    while fm.fileExists(atPath: folder.path) {
+      n += 1
+      folder = destination.appendingPathComponent("stillroom picks \(n)")
+    }
+    try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+    try Data().write(to: folder.appendingPathComponent(marker))
     return folder
   }
 }
