@@ -49,7 +49,8 @@ struct EssaApp: App {
         Button("browse camera…") { delegate.session.browseCamera() }.keyboardShortcut("k")
         Button("recover deleted photos…") { delegate.session.beginRecovery() }
           .keyboardShortcut("r", modifiers: [.command, .shift])
-        Button("save picks…") { delegate.session.requestExport() }.keyboardShortcut("e")
+        Button("select photos") { delegate.session.beginSelection() }
+        Button("save photos…") { delegate.session.requestExport() }.keyboardShortcut("e")
       }
       CommandGroup(replacing: .undoRedo) {
         Button("undo") {

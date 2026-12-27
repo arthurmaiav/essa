@@ -58,22 +58,23 @@ final class RecoverySessionTests: XCTestCase {
     XCTAssertFalse(session.modal)
     XCTAssertEqual(session.exportAction, "recover")
     session.requestExport()
-    XCTAssertFalse(session.exporting)
+    XCTAssertNil(session.exportRequest)
     session.requestExport(all: true)
-    XCTAssertTrue(session.recoveringAll)
+    XCTAssertEqual(session.exportRequest?.scope, .all)
+    XCTAssertEqual(session.exportRequest?.shots, shots)
     XCTAssertEqual(session.exportFolder, .recovered)
     XCTAssertFalse(session.done)
     session.exportFolderName = "a cancelled attempt"
-    session.exporting = false
+    session.exportRequest = nil
     session.vote(.yes)
     session.vote(.no)
     session.requestExport()
-    XCTAssertTrue(session.exporting)
+    XCTAssertNotNil(session.exportRequest)
     XCTAssertEqual(session.exportFolder, .recovered)
-    XCTAssertFalse(session.recoveringAll)
+    XCTAssertEqual(session.exportRequest?.scope, .keepers)
     XCTAssertTrue(session.done)
-    XCTAssertEqual(session.picks.map(\.name), ["A"])
-    session.exporting = false
+    XCTAssertEqual(session.exportRequest?.shots.map(\.name), ["A"])
+    session.exportRequest = nil
     session.toggleDone()
     session.select(2)
     session.closeRecovery()
@@ -103,15 +104,17 @@ final class RecoverySessionTests: XCTestCase {
     session.requestExport()
     XCTAssertEqual(session.exportFolder, .picks)
     session.exportFolderName = "../somewhere"
-    session.prepareExport([photo])
+    session.prepareExport(.both)
     XCTAssertNil(session.pendingExport)
-    XCTAssertTrue(session.exporting)
+    XCTAssertNotNil(session.exportRequest)
     session.exportFolderName = "  Trip  "
-    session.prepareExport([photo])
+    session.prepareExport(.both)
     session.exportFolderName = "changed after confirmation"
     XCTAssertEqual(session.pendingExport?.output.name, "Trip")
-    XCTAssertEqual(session.pendingExport?.files, [photo])
-    XCTAssertFalse(session.exporting)
+    XCTAssertEqual(session.pendingExport?.files, session.review.shots[0].files)
+    XCTAssertEqual(
+      session.pendingExport?.files.first?.standardizedFileURL, photo.standardizedFileURL)
+    XCTAssertNil(session.exportRequest)
     try session.flush()
   }
 

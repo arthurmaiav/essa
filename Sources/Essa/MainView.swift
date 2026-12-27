@@ -65,6 +65,7 @@ struct MainView: View {
   private var r: Review { s.review }
   @Environment(\.colorScheme) private var scheme
   @State private var dropping = false
+  @State private var compactToolbar = false
   @State private var format = Library.Format.both
   var body: some View {
     ZStack {
@@ -75,7 +76,7 @@ struct MainView: View {
         welcome
       } else {
         VStack(spacing: 0) {
-          if let recovery = s.recovery {
+          if let recovery = s.recovery, !s.selecting {
             RecoveryBar(library: recovery, picks: r.yes, recover: { s.requestExport(all: $0) })
               .disabled(s.busy != nil)
           }
@@ -85,7 +86,7 @@ struct MainView: View {
             Button("show all photos") { s.show(.all, person: nil) }
               .padding()
             Spacer()
-          } else if s.grid {
+          } else if s.grid || s.selecting {
             thumbnails(grid: true)
           } else if let shot = r.selection {
             HStack(spacing: 0) {
@@ -103,6 +104,7 @@ struct MainView: View {
                   s.review.stayHere()
                   s.zoom.toggle()
                 }
+                .contextMenu { savePhoto(r.current) }
                 .help("\(shot.name.lowercased()) · \(shot.format) · double-click to zoom")
                 if !s.keys.isEmpty { tagBar }
                 actions
@@ -111,7 +113,11 @@ struct MainView: View {
             }
           }
           Divider()
-          statusBar
+          if let selection = s.selection {
+            selectionBar(selection)
+          } else {
+            statusBar
+          }
         }
         .background(Color(nsColor: .underPageBackgroundColor))
       }
@@ -128,15 +134,34 @@ struct MainView: View {
         }.allowsHitTesting(true)
       }
     }
+    .onGeometryChange(for: Bool.self) {
+      $0.size.width < 860
+    } action: {
+      compactToolbar = $0
+    }
     .toolbar {
-      if s.hasSource && !s.openingCamera {
+      if let selection = s.selection, !s.openingCamera {
+        ToolbarItem(placement: .navigation) {
+          Button("cancel") { s.cancelSelection() }
+            .help("leave selection · esc")
+            .disabled(s.busy != nil)
+        }
+        ToolbarItem(placement: .principal) {
+          Text("\(selection.indices.count) of \(r.visible.count) selected")
+            .monospacedDigit().fontWeight(.medium).padding(.horizontal, 12)
+        }
+        ToolbarItem(placement: .primaryAction) {
+          exportButton(selection.indices.count)
+        }
+      } else if s.hasSource && !s.openingCamera {
         ToolbarItem(placement: .navigation) {
           // A single item preserves the gap even when macOS compresses the toolbar.
           HStack(spacing: 16) {
             folderMenu
               .menuStyle(.borderlessButton)
               .tint(.primary)
-              .frame(maxWidth: 112)
+              // Reserve space for the photo count on the export button.
+              .frame(maxWidth: compactToolbar && s.done ? 74 : 112)
             ToolbarSegments(options: [false, true], selection: s.grid, select: s.toggleGrid) {
               grid in
               Label(
@@ -197,13 +222,11 @@ struct MainView: View {
           .disabled(s.busy != nil)
         }
         ToolbarItemGroup(placement: .primaryAction) {
+          Button("select") { s.beginSelection() }
+            .disabled(s.busy != nil || r.visible.isEmpty)
+            .help("select photos to \(s.exportAction) · ⌘-click a thumbnail")
           Button(s.done ? "back" : "done") { s.toggleDone() }.disabled(s.busy != nil)
-          if s.done && r.yes > 0 && s.recovery == nil {
-            Button("\(s.exportAction) \(r.yes)…") { s.requestExport() }
-              .buttonStyle(.borderedProminent)
-              .disabled(s.scanning || s.busy != nil)
-              .help(s.scanning ? "waiting for all jpeg and raf pairs" : "copy keepers")
-          }
+          if s.done && r.yes > 0 && s.recovery == nil { exportButton(r.yes) }
         }
       }
     }
@@ -214,7 +237,7 @@ struct MainView: View {
         }
       }
     }
-    .onChange(of: s.modal) { _, modal in if !modal { s.connectIfAvailable() } }
+    .onChange(of: s.modal || s.selecting) { _, busy in if !busy { s.connectIfAvailable() } }
     .overlay { if dropping { RoundedRectangle(cornerRadius: 12).stroke(accent, lineWidth: 3) } }
     .dropDestination(for: URL.self) { urls, _ in
       guard let url = urls.first, !s.modal else { return false }
@@ -244,7 +267,9 @@ struct MainView: View {
     .sheet(item: $s.recoveryRequest) { request in
       RecoveryPicker(session: s, initialBackup: request.backup)
     }
-    .sheet(isPresented: $s.exporting, onDismiss: s.exportSheetClosed) { exportSheet }
+    .sheet(item: $s.exportRequest, onDismiss: s.exportSheetClosed) { request in
+      exportSheet(request)
+    }
     .tint(accent)
   }
 
@@ -341,6 +366,42 @@ struct MainView: View {
       .accessibilityLabel(vote.rawValue)
   }
 
+  private func exportButton(_ count: Int) -> some View {
+    let enabled = count > 0 && !s.scanning && s.busy == nil
+    return Button {
+      s.requestExport()
+    } label: {
+      Text(count == 0 ? "\(s.exportAction)…" : "\(s.exportAction) \(count)…")
+        .fontWeight(.medium).foregroundStyle(espresso)
+        .padding(.horizontal, 12).frame(height: 30)
+        .background(orange, in: Capsule())
+    }
+    .buttonStyle(.plain).fixedSize()
+    .disabled(!enabled).opacity(enabled ? 1 : 0.5)
+    .help(s.scanning ? "waiting for all jpeg and raf pairs" : "save photos · ⌘e")
+  }
+
+  private func savePhoto(_ index: Int) -> some View {
+    Button("\(s.exportAction) this photo…") { s.requestPhotoExport(index) }
+      .disabled(s.scanning || s.busy != nil)
+  }
+
+  private func selectionBar(_ selection: PhotoSelection) -> some View {
+    HStack(spacing: 12) {
+      Button("select all") { s.selectAllPhotos() }
+        .disabled(selection.indices.count == r.visible.count).help("select all visible photos · ⌘a")
+      Button("clear") { s.clearSelection() }.disabled(selection.indices.isEmpty)
+      Spacer()
+      Text("click to select · shift-click for a range")
+        .foregroundStyle(.secondary)
+    }
+    .disabled(s.busy != nil)
+    .buttonStyle(.borderless)
+    .font(.callout)
+    .padding(.horizontal, 16)
+    .frame(height: 36).background(.bar)
+  }
+
   private var statusBar: some View {
     HStack(spacing: 12) {
       Group {
@@ -394,8 +455,9 @@ struct MainView: View {
           ForEach(r.visible, id: \.self) { index in
             let shot = r.shots[index]
             let mark = r.mark(index)
+            let selected = s.selection?.indices.contains(index) == true
             Button {
-              s.select(index)
+              s.clickThumbnail(index, modifiers: [])
             } label: {
               Color.black.opacity(0.25).aspectRatio(1.5, contentMode: .fit)
                 .overlay {
@@ -423,18 +485,63 @@ struct MainView: View {
                     .background(.black.opacity(0.75), in: Capsule()).padding(5)
                   }
                 }
+                .overlay(alignment: .topLeading) {
+                  if s.selecting {
+                    Image(systemName: selected ? "checkmark.square.fill" : "square")
+                      .font(.system(size: 21, weight: .medium))
+                      .symbolRenderingMode(.palette)
+                      .foregroundStyle(.white, accent)
+                      .background(.black.opacity(0.4), in: RoundedRectangle(cornerRadius: 5))
+                      .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+                      .padding(7)
+                  }
+                }
                 .overlay {
-                  if r.current == index && !s.done {
+                  if selected {
+                    RoundedRectangle(cornerRadius: 8).stroke(accent, lineWidth: 3).padding(-3)
+                  } else if s.selection?.focus == index {
+                    RoundedRectangle(cornerRadius: 8)
+                      .stroke(.primary, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])).padding(
+                        -3)
+                  } else if !s.selecting && r.current == index && !s.done {
                     RoundedRectangle(cornerRadius: 8).stroke(accent, lineWidth: 2).padding(-3)
                   }
                 }
-            }.buttonStyle(.plain).id(index).help("\(shot.name.lowercased()) · \(shot.format)")
+            }
+            .buttonStyle(.plain)
+            .highPriorityGesture(
+              TapGesture().modifiers(.command).onEnded {
+                s.clickThumbnail(index, modifiers: .command)
+              }
+            )
+            .highPriorityGesture(
+              TapGesture().modifiers(.shift).onEnded {
+                s.clickThumbnail(index, modifiers: .shift)
+              }
+            )
+            .accessibilityLabel("\(shot.name) · \(shot.format)")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .contextMenu {
+              if !s.selecting {
+                savePhoto(index)
+              } else if selected {
+                Button("\(s.exportAction) selected photos…") { s.requestExport() }
+                  .disabled(s.scanning || s.busy != nil)
+              }
+              Button(selected ? "deselect photo" : "select photo") {
+                s.clickThumbnail(index, modifiers: .command)
+              }
+            }
+            .id(index).help("\(shot.name.lowercased()) · \(shot.format)")
           }
         }.padding(.horizontal, grid ? 16 : 11).padding(.vertical, 12)
       }
       .scrollIndicators(.automatic)
       .onChange(of: r.current, initial: true) { _, index in
         if !s.done { reader.scrollTo(index) }
+      }
+      .onChange(of: s.selection?.focus, initial: true) { _, index in
+        if let index { reader.scrollTo(index) }
       }
       .onChange(of: r.filter) { _, _ in reader.scrollTo(r.current) }
       .onChange(of: s.generation) { _, _ in reader.scrollTo(r.current) }
@@ -536,13 +643,24 @@ struct MainView: View {
       }
     }.padding(22).frame(width: 330)
   }
-  private var exportSheet: some View {
-    let picks = s.recoveringAll ? r.shots : s.picks
-    let files = format.files(picks)
+  private func exportSheet(_ request: ExportRequest) -> some View {
+    let shots = request.shots
+    let files = format.files(shots)
     let nameProblem = s.exportFolder.problem
     return VStack(alignment: .leading, spacing: 14) {
-      Text(s.recoveringAll ? "recover all photos" : "\(s.exportAction) keepers")
-        .font(.title3.weight(.medium))
+      Group {
+        switch request.scope {
+        case .all: Text("recover all photos")
+        case .keepers: Text("\(s.exportAction) keepers")
+        case .selected: Text("\(s.exportAction) selected \(shots.count == 1 ? "photo" : "photos")")
+        }
+      }
+      .font(.title3.weight(.medium))
+      if request.scope == .selected {
+        let names = shots.prefix(4).map(\.name).joined(separator: ", ")
+        Text(shots.count > 4 ? "\(names) + \(shots.count - 4) more" : names)
+          .foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
+      }
       VStack(alignment: .leading, spacing: 6) {
         LabeledContent("folder name") {
           TextField("folder name", text: $s.exportFolderName)
@@ -558,16 +676,20 @@ struct MainView: View {
       }.pickerStyle(.segmented).labelsHidden()
       if let library = s.recovery {
         Text(
-          "\(picks.count) \(picks.count == 1 ? "photo" : "photos") · \(files.count) \(files.count == 1 ? "file" : "files") · \(fileSize(library.byteCount(files)))"
+          "\(shots.count) \(shots.count == 1 ? "photo" : "photos") · \(files.count) \(files.count == 1 ? "file" : "files") · \(fileSize(library.byteCount(files)))"
         )
         .foregroundStyle(.secondary)
       } else {
         Text(
-          "\(picks.count) \(picks.count == 1 ? "pick" : "picks") · \(files.count) \(files.count == 1 ? "file" : "files") to copy"
+          "\(shots.count) \(shots.count == 1 ? "photo" : "photos") · \(files.count) \(files.count == 1 ? "file" : "files") to copy"
         ).foregroundStyle(.secondary)
       }
-      if files.count < picks.count {
-        Text("some photos have no matching file in this format.").foregroundStyle(.secondary)
+      if files.isEmpty {
+        Text("no files in this format. choose another format.").foregroundStyle(.secondary)
+      } else if files.count < shots.count {
+        let missing = shots.count - files.count
+        Text("\(missing) \(missing == 1 ? "photo has" : "photos have") no file in this format.")
+          .foregroundStyle(.secondary)
       }
       Text(
         s.recovery != nil
@@ -578,9 +700,9 @@ struct MainView: View {
       )
       .fixedSize(horizontal: false, vertical: true)
       HStack {
-        Button("cancel") { s.exporting = false }.keyboardShortcut(.cancelAction)
+        Button("cancel") { s.exportRequest = nil }.keyboardShortcut(.cancelAction)
         Spacer()
-        Button("choose location…") { s.prepareExport(files) }.keyboardShortcut(.defaultAction)
+        Button("choose location…") { s.prepareExport(format) }.keyboardShortcut(.defaultAction)
           .disabled(files.isEmpty || nameProblem != nil)
       }
     }.padding(24).frame(width: 400)

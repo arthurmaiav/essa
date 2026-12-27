@@ -20,7 +20,6 @@ final class Session: ObservableObject {
   @Published var recoveryRequest: RecoveryRequest?
   @Published private(set) var recovery: RecoveryLibrary?
   @Published var recoveryRunning = false
-  @Published private(set) var recoveringAll = false
   @Published private(set) var recoveryTask: Task<Void, Never>?
   private var recoveryID: UUID?
   var hasSource: Bool { usingCamera || folder != nil || recovery != nil }
@@ -74,7 +73,9 @@ final class Session: ObservableObject {
   }
 
   func connectIfAvailable() {
-    guard !modal, !usingCamera, recovery == nil, let device = pendingCamera else { return }
+    guard !modal, !selecting, !usingCamera, recovery == nil, let device = pendingCamera else {
+      return
+    }
     pendingCamera = nil
     connect(device)
   }
@@ -119,7 +120,7 @@ final class Session: ObservableObject {
     if busy == nil { error = message }
     guard usingCamera else { return }
     cameraKey = nil
-    exporting = false
+    exportRequest = nil
     pendingExport = nil
     editing = nil
     peopleOpen = false
@@ -135,25 +136,27 @@ final class Session: ObservableObject {
   @Published var editing: Int?
   @Published var draft = ""
   @Published var namingError = false
-  @Published var exporting = false
+  @Published private(set) var selection: PhotoSelection?
+  var selecting: Bool { selection != nil }
+  @Published var exportRequest: ExportRequest?
   @Published var exportFolderName = ExportFolder.picks.name
   var exportFolder: ExportFolder { ExportFolder(exportFolderName) }
   @Published private(set) var pendingExport: (files: [URL], output: ExportFolder)?
   @Published private var choosing = false
   @Published var zoom = false
   @Published var peopleOpen = false
-  @Published var generation = 0
+  @Published private(set) var generation = 0 {
+    didSet { selection = nil }
+  }
   @Published private var beforeDone: (Decision, Int, Bool)?
   var done: Bool { beforeDone != nil }
   var keys: [Int] { review.catalog.names.keys.sorted() }
   var free: Int? { (1...9).first { review.catalog.names[$0] == nil } }
   var modal: Bool {
-    openingCamera || cameraPicker || busy != nil || editing != nil || exporting || error != nil
+    openingCamera || cameraPicker || busy != nil || editing != nil || exportRequest != nil
+      || error != nil
       || peopleOpen || choosing || pendingExport != nil || recoveryRequest != nil
       || recoveryRunning
-  }
-  var picks: [Shot] {
-    review.visible.filter { review.mark($0).vote == .yes }.map { review.shots[$0] }
   }
 
   private let storage: URL
@@ -264,7 +267,7 @@ final class Session: ObservableObject {
   }
 
   func vote(_ value: Decision) {
-    guard !done else { return }
+    guard !done, !selecting else { return }
     review.vote(value)
     zoom = false
     save()
@@ -307,6 +310,7 @@ final class Session: ObservableObject {
     zoom = false
   }
   func undo() {
+    guard !selecting else { return }
     beforeDone = nil
     zoom = false
     review.undo()
@@ -331,7 +335,7 @@ final class Session: ObservableObject {
     save()
   }
   func tag(_ n: Int) {
-    guard review.selection != nil, !done else { return }
+    guard review.selection != nil, !done, !selecting else { return }
     if review.catalog.names[n] == nil {
       edit(n)
     } else {
@@ -339,18 +343,77 @@ final class Session: ObservableObject {
       save()
     }
   }
-  func requestExport(all: Bool = false) {
-    guard !modal, !scanning, all ? recovery != nil : review.yes > 0 else { return }
-    recoveringAll = all
-    exportFolderName = recovery == nil ? ExportFolder.picks.name : ExportFolder.recovered.name
-    if !all && !done { toggleDone() }
-    exporting = true
+
+  func beginSelection() {
+    guard !modal, !selecting, hasSource, !review.visible.isEmpty else { return }
+    review.stayHere()
+    selection = PhotoSelection()
   }
-  func prepareExport(_ files: [URL]) {
+
+  func cancelSelection() {
+    guard !modal else { return }
+    selection = nil
+  }
+
+  func selectAllPhotos() {
+    guard !modal else { return }
+    if !selecting { beginSelection() }
+    selection?.selectAll(review.visible)
+  }
+
+  func clearSelection() {
+    guard !modal, selecting else { return }
+    selection = PhotoSelection()
+  }
+
+  func clickThumbnail(_ index: Int, modifiers: NSEvent.ModifierFlags) {
+    guard !modal, review.visible.contains(index) else { return }
+    let extend = modifiers.contains(.shift)
+    if !selecting {
+      guard extend || modifiers.contains(.command) else {
+        select(index)
+        return
+      }
+      beginSelection()
+      if extend { selection?.toggle(review.current, in: review.visible, extending: false) }
+    }
+    selection?.toggle(index, in: review.visible, extending: extend)
+  }
+
+  func requestExport(all: Bool = false) {
+    guard !modal, !scanning, hasSource else { return }
+    if let selection {
+      // An empty selection must never fall through to all the keepers.
+      guard !all else { return }
+      presentExport(.selected, shots: selection.shots(in: review))
+    } else if all {
+      guard let recovery else { return }
+      presentExport(.all, shots: recovery.shots)
+    } else {
+      guard review.yes > 0 else { return }
+      if !done { toggleDone() }
+      presentExport(.keepers, shots: review.visible.map { review.shots[$0] })
+    }
+  }
+
+  func requestPhotoExport(_ index: Int) {
+    guard !modal, !scanning, hasSource, !selecting, review.visible.contains(index) else { return }
+    presentExport(.selected, shots: [review.shots[index]])
+  }
+
+  private func presentExport(_ scope: ExportRequest.Scope, shots: [Shot]) {
+    guard !shots.isEmpty else { return }
+    exportFolderName = recovery == nil ? ExportFolder.picks.name : ExportFolder.recovered.name
+    exportRequest = ExportRequest(scope: scope, shots: shots)
+  }
+
+  func prepareExport(_ format: Library.Format) {
+    guard let exportRequest else { return }
+    let files = format.files(exportRequest.shots)
     let output = exportFolder
-    guard exporting, !files.isEmpty, output.problem == nil else { return }
+    guard !files.isEmpty, output.problem == nil else { return }
     pendingExport = (files, output)
-    exporting = false
+    self.exportRequest = nil
   }
 
   func exportSheetClosed() {
@@ -455,13 +518,32 @@ final class Session: ObservableObject {
 
   func handle(_ event: NSEvent) -> Bool {
     guard !modal, hasSource, NSApp.keyWindow?.isMainWindow == true,
-      event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
       !(NSApp.keyWindow?.firstResponder is NSTextView)
     else { return false }
+    let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+    if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "a" {
+      selectAllPhotos()
+      return true
+    }
+    guard modifiers.subtracting(.shift).isEmpty else { return false }
     return handleReviewKey(event)
   }
 
   func handleReviewKey(_ event: NSEvent) -> Bool {
+    if selecting {
+      switch event.specialKey {
+      case .upArrow, .leftArrow: selection?.move(-1, in: review)
+      case .downArrow, .rightArrow: selection?.move(1, in: review)
+      default:
+        guard !event.isARepeat else { return true }
+        switch event.charactersIgnoringModifiers {
+        case " ": clickThumbnail(selection?.focus ?? review.current, modifiers: event.modifierFlags)
+        case "\u{1b}": cancelSelection()
+        default: return false
+        }
+      }
+      return true
+    }
     switch event.specialKey {
     case .upArrow:
       move(-1)

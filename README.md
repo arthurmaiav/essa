@@ -19,9 +19,15 @@ pick photos straight from a usb camera or a folder on your mac. essa pairs match
 | 1–9 | tag someone |
 | space | toggle grid |
 | ⌘z | undo |
-| ⌘e | copy your picks |
+| ⌘e | save selected photos, or your picks outside selection mode |
 
 rejecting a photo never deletes it. on the x100vi, choose **usb card reader** before connecting.
+
+## save just a few photos
+
+in the [source build](#build), click **select**, click the photos you want, then press **⌘e**. choose a folder name and format. your picks and tags stay the same.
+
+⌘-click a thumbnail to start selecting. shift-click a second photo to select a range. to save one photo, right-click it and choose **export this photo**.
 
 ## sd card recovery
 
