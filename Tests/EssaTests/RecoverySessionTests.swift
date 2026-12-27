@@ -1,0 +1,104 @@
+import XCTest
+
+@testable import Essa
+@testable import ReviewCore
+
+final class RecoverySessionTests: XCTestCase {
+  func testReaderAcceptsOnlyWholeRemovableCardCandidates() {
+    func eligible(
+      _ disk: String, _ bus: String = "Secure Digital", removable: Bool = true,
+      whole: Bool = true, internalDevice: Bool = true
+    ) -> Bool {
+      SDCard.eligible(
+        name: disk, bus: bus, removable: removable, whole: whole, local: internalDevice)
+    }
+    XCTAssertTrue(eligible("disk8"))
+    XCTAssertTrue(eligible("disk17", "USB", internalDevice: false))
+    XCTAssertFalse(eligible("disk0", "Apple Fabric"))
+    XCTAssertFalse(eligible("disk1", "PCI-Express"))
+    XCTAssertFalse(eligible("disk4", "Disk Image", internalDevice: false))
+    XCTAssertFalse(eligible("disk2", "USB"))
+    XCTAssertFalse(eligible("disk2", "USB", removable: false, internalDevice: false))
+    XCTAssertFalse(eligible("disk3", removable: false))
+    XCTAssertFalse(eligible("disk7", whole: false))
+    for name in ["disk", "/dev/disk1", "disk1s2", "disk0/../disk4", "rdisk1", "disk４", "disk2\n"] {
+      XCTAssertFalse(eligible(name))
+    }
+  }
+
+  @MainActor
+  func testRecoverAllOrJustPicksAndReopenWithoutReplacingRecents() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = folder.appendingPathComponent("test.dd")
+    try Data(count: 4096).write(to: file)
+    let image = try CardImage(file)
+    let shots = try ["A", "B", "C"].map { name in
+      Shot(
+        id: image.identity + name,
+        files: [try XCTUnwrap(URL(string: "essa-recovery://backup/\(name).jpg"))])
+    }
+    let library = RecoveryLibrary(
+      image: image, files: [:], shots: shots, skipped: 1, fileSystem: "exFAT")
+    let storage = folder.appendingPathComponent("catalog.json")
+    let session = Session(storage: storage)
+    session.folder = folder
+    session.review.load([], folder: folder)
+    session.beginRecovery(file)
+    XCTAssertTrue(session.modal)
+    XCTAssertEqual(session.recoveryRequest?.backup, file)
+    session.beginRecovery()
+    XCTAssertEqual(session.recoveryRequest?.backup, file)
+    session.reviewRecovery(library)
+    XCTAssertNil(session.folder)
+    XCTAssertFalse(session.usingCamera)
+    XCTAssertTrue(session.grid)
+    XCTAssertTrue(session.hasSource)
+    XCTAssertFalse(session.modal)
+    XCTAssertEqual(session.exportAction, "recover")
+    session.requestExport()
+    XCTAssertFalse(session.exporting)
+    session.requestExport(all: true)
+    XCTAssertTrue(session.recoveringAll)
+    XCTAssertFalse(session.done)
+    session.exporting = false
+    session.vote(.yes)
+    session.vote(.no)
+    session.requestExport()
+    XCTAssertTrue(session.exporting)
+    XCTAssertFalse(session.recoveringAll)
+    XCTAssertTrue(session.done)
+    XCTAssertEqual(session.picks.map(\.name), ["A"])
+    session.exporting = false
+    session.toggleDone()
+    session.select(2)
+    session.closeRecovery()
+    XCTAssertNil(session.recovery)
+    XCTAssertFalse(session.hasSource)
+    try session.flush()
+    let reopened = Session(storage: storage)
+    reopened.reviewRecovery(library)
+    XCTAssertEqual(reopened.review.selection?.name, "C")
+    XCTAssertEqual(reopened.review.yes, 1)
+    XCTAssertEqual(reopened.review.no, 1)
+    XCTAssertEqual(reopened.review.catalog.folders, [folder])
+    try reopened.flush()
+  }
+
+  func testCancellingUIWorkCancelsTheWorker() async throws {
+    let task = Task {
+      try await recoveryWork {
+        for _ in 0..<2000 {
+          try Task.checkCancellation()
+          Thread.sleep(forTimeInterval: 0.001)
+        }
+      }
+    }
+    task.cancel()
+    do {
+      try await task.value
+      XCTFail("expected cancellation")
+    } catch is CancellationError {}
+  }
+}

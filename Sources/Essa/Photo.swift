@@ -10,18 +10,26 @@ private actor Decoder {
   private let cache = NSCache<NSString, CGImage>()
   init(megabytes: Int) { cache.totalCostLimit = megabytes * 1024 * 1024 }
 
-  func image(_ shot: Shot, pixels: Int, generation: Int) -> CGImage? {
+  func image(_ shot: Shot, pixels: Int, generation: Int, recovery: RecoveryLibrary?) -> CGImage? {
     guard !Task.isCancelled else { return nil }
     let key = "\(generation)/\(pixels)/\(shot.id)" as NSString
     if let hit = cache.object(forKey: key) { return hit }
     for file in shot.files {
       let frame: CGImage? = autoreleasepool {
-        guard
-          let source = CGImageSourceCreateWithURL(
-            file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
-        else { return nil }
-        let raw = file.pathExtension.lowercased() == "raf"
-        let options: [CFString: Any] = [
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        let source: CGImageSource?
+        if let recovery {
+          guard let bytes = try? recovery.previewData(for: file), !Task.isCancelled else {
+            return nil
+          }
+          source = CGImageSourceCreateWithData(bytes as CFData, options)
+        } else {
+          guard file.isFileURL else { return nil }
+          source = CGImageSourceCreateWithURL(file as CFURL, options)
+        }
+        guard let source else { return nil }
+        let raw = recovery == nil && file.pathExtension.lowercased() == "raf"
+        let thumbnail: [CFString: Any] = [
           raw
             ? kCGImageSourceCreateThumbnailFromImageIfAbsent
             : kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -29,7 +37,7 @@ private actor Decoder {
           kCGImageSourceCreateThumbnailWithTransform: true,
           kCGImageSourceShouldCacheImmediately: true,
         ]
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnail as CFDictionary)
       }
       if let frame {
         cache.setObject(frame, forKey: key, cost: frame.bytesPerRow * frame.height)
@@ -47,6 +55,7 @@ struct Photo: View {
   var fill = true
   var next: Shot?
   var camera: Camera?
+  var recovery: RecoveryLibrary?
   var scanning = false
   @State private var frame: CGImage?
   @State private var failed = false
@@ -73,7 +82,7 @@ struct Photo: View {
     ) {
       failed = false
       frame = nil
-      if !shot.preview.isFileURL {
+      if !shot.preview.isFileURL && recovery == nil {
         // Use a warm filmstrip preview immediately while fetching the larger frame.
         if !fill {
           frame =
@@ -88,7 +97,7 @@ struct Photo: View {
         return
       }
       let result = await (fill ? Decoder.small : Decoder.large).image(
-        shot, pixels: pixels, generation: generation)
+        shot, pixels: pixels, generation: generation, recovery: recovery)
       guard !Task.isCancelled else { return }
       frame = result
       failed = result == nil
@@ -96,7 +105,8 @@ struct Photo: View {
         // Give rapid arrow navigation priority over speculative decoding.
         try? await Task.sleep(for: .milliseconds(65))
         guard !Task.isCancelled else { return }
-        _ = await Decoder.large.image(next, pixels: pixels, generation: generation)
+        _ = await Decoder.large.image(
+          next, pixels: pixels, generation: generation, recovery: recovery)
       }
     }
   }

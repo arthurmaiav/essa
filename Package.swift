@@ -6,7 +6,8 @@ let package = Package(
     platforms: [.macOS(.v14)],
     targets: [
         .target(name: "ReviewCore"),
-        .executableTarget(name: "Essa", dependencies: ["ReviewCore"]),
+        .target(name: "CardAccess"),
+        .executableTarget(name: "Essa", dependencies: ["ReviewCore", "CardAccess"]),
         .testTarget(name: "EssaTests", dependencies: ["Essa", "ReviewCore"]),
         .testTarget(name: "ReviewCoreTests", dependencies: ["ReviewCore"])
     ]

@@ -9,10 +9,10 @@
   <key>CFBundleExecutable</key><string>essa</string>
   <key>CFBundleIconFile</key><string>essa</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>NSRemovableVolumesUsageDescription</key><string>view photos on your connected camera or memory card and copy only the picks you choose.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>browse camera photos, copy your picks or make a read-only backup of a card for recovery.</string>
   <key>NSCameraUsageDescription</key><string>browse previews on your connected camera and import only the photos you choose.</string>
-  <key>CFBundleVersion</key><string>9</string>
-  <key>CFBundleShortVersionString</key><string>0.4.3</string>
+  <key>CFBundleVersion</key><string>10</string>
+  <key>CFBundleShortVersionString</key><string>0.5.0</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>

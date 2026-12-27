@@ -3,6 +3,11 @@ import ImageCaptureCore
 import ReviewCore
 import SwiftUI
 
+struct RecoveryRequest: Identifiable {
+  let id = UUID()
+  let backup: URL?
+}
+
 @MainActor
 final class Session: ObservableObject {
   @Published var review: Review
@@ -12,8 +17,45 @@ final class Session: ObservableObject {
   @Published private(set) var cameraKey: String?
   @Published private(set) var scanning = false
   var usingCamera: Bool { cameraKey != nil }
-  var hasSource: Bool { usingCamera || folder != nil }
-  private var sourceKey: String? { cameraKey ?? folder?.path }
+  @Published var recoveryRequest: RecoveryRequest?
+  @Published private(set) var recovery: RecoveryLibrary?
+  @Published var recoveryRunning = false
+  @Published private(set) var recoveringAll = false
+  @Published private(set) var recoveryTask: Task<Void, Never>?
+  private var recoveryID: UUID?
+  var hasSource: Bool { usingCamera || folder != nil || recovery != nil }
+  var exportAction: String { recovery != nil ? "recover" : usingCamera ? "import" : "export" }
+  private var sourceKey: String? { recovery?.sourceKey ?? cameraKey ?? folder?.path }
+
+  func beginRecovery(_ backup: URL? = nil) {
+    guard !modal, !blocked, !scanning else { return }
+    pendingCamera = nil
+    recoveryRequest = RecoveryRequest(backup: backup)
+  }
+
+  func reviewRecovery(_ library: RecoveryLibrary) {
+    if usingCamera { camera.close() }
+    cameraKey = nil
+    pendingCamera = nil
+    folder = nil
+    recovery = library
+    generation += 1
+    review.load(library.shots, sourceKey: library.sourceKey)
+    grid = true
+    zoom = false
+    beforeDone = nil
+    recoveryRequest = nil
+    save()
+  }
+
+  func closeRecovery() {
+    guard !modal, recovery != nil else { return }
+    recovery = nil
+    generation += 1
+    beforeDone = nil
+    review = Review(catalog: review.catalog)
+    save()
+  }
 
   var openingCamera: Bool { scanning && !usingCamera }
   private weak var pendingCamera: ICCameraDevice?
@@ -32,7 +74,7 @@ final class Session: ObservableObject {
   }
 
   func connectIfAvailable() {
-    guard !modal, !usingCamera, let device = pendingCamera else { return }
+    guard !modal, !usingCamera, recovery == nil, let device = pendingCamera else { return }
     pendingCamera = nil
     connect(device)
   }
@@ -42,7 +84,9 @@ final class Session: ObservableObject {
       guard let self, !self.usingCamera, !self.openingCamera else { return }
       if self.cameraPicker {
         if let fuji = self.camera.fuji { self.connect(fuji) }
-      } else if self.camera.opensAutomatically(device) {
+      } else if self.recoveryRequest == nil, self.recovery == nil,
+        self.camera.opensAutomatically(device)
+      {
         // Let a folder scan, copy or modal interaction finish first.
         self.pendingCamera = device
         self.connectIfAvailable()
@@ -52,6 +96,7 @@ final class Session: ObservableObject {
       guard let self else { return }
       if self.openingCamera {
         self.folder = nil
+        self.recovery = nil
         self.cameraKey = key
         self.review.load([], sourceKey: key)
         self.generation += 1
@@ -102,7 +147,8 @@ final class Session: ObservableObject {
   var free: Int? { (1...9).first { review.catalog.names[$0] == nil } }
   var modal: Bool {
     openingCamera || cameraPicker || busy != nil || editing != nil || exporting || error != nil
-      || peopleOpen || choosing || !pendingExport.isEmpty
+      || peopleOpen || choosing || !pendingExport.isEmpty || recoveryRequest != nil
+      || recoveryRunning
   }
   var picks: [Shot] {
     review.visible.filter { review.mark($0).vote == .yes }.map { review.shots[$0] }
@@ -196,6 +242,7 @@ final class Session: ObservableObject {
           cameraKey = nil
         }
         generation += 1
+        recovery = nil
         folder = url
         review.load(items, folder: url)
         grid = false
@@ -284,9 +331,10 @@ final class Session: ObservableObject {
       save()
     }
   }
-  func requestExport() {
-    guard !modal, !scanning, review.yes > 0 else { return }
-    if !done { toggleDone() }
+  func requestExport(all: Bool = false) {
+    guard !modal, !scanning, all ? recovery != nil : review.yes > 0 else { return }
+    recoveringAll = all
+    if !all && !done { toggleDone() }
     exporting = true
   }
   func prepareExport(_ files: [URL]) {
@@ -306,11 +354,16 @@ final class Session: ObservableObject {
       panel.canChooseDirectories = true
       panel.canChooseFiles = false
       panel.canCreateDirectories = true
-      panel.message = "copies will go in a new “essa picks” folder here."
-      panel.prompt =
-        "\(usingCamera ? "import" : "copy") \(files.count) \(files.count == 1 ? "file" : "files")"
+      let folderName = recovery == nil ? "essa picks" : "essa recovered"
+      panel.message = "copies will go in a new “\(folderName)” folder here."
+      let action = recovery != nil ? "recover" : usingCamera ? "import" : "copy"
+      panel.prompt = "\(action) \(files.count) \(files.count == 1 ? "file" : "files")"
       guard panel.runModal() == .OK, let destination = panel.url else { return }
       guard generation == originalGeneration else { return }
+      if let recovery {
+        saveRecovery(recovery, files: files, to: destination)
+        return
+      }
       if usingCamera {
         busy = "importing from camera…"
         defer { busy = nil }
@@ -318,15 +371,7 @@ final class Session: ObservableObject {
           let (result, copies) = try await camera.download(files, to: destination) { count in
             self.busy = "importing \(count) of \(files.count)…"
           }
-          // Carry decisions across to the local copy without touching its metadata.
-          for shot in picks {
-            if let file = shot.files.compactMap({ copies[$0] }).first {
-              review.catalog.marks[Library.localID(file)] = review.catalog.marks[shot.id]
-            }
-          }
-          review.catalog.folders.insert(result, at: 0)
-          save()
-          NSWorkspace.shared.activateFileViewerSelecting([result])
+          showCopies(result, copies: copies)
         } catch {
           self.error =
             "import stopped. some files may already have copied. " + error.localizedDescription
@@ -350,6 +395,48 @@ final class Session: ObservableObject {
           "export stopped. some files may already have copied. " + error.localizedDescription
       }
     }
+  }
+
+  private func saveRecovery(_ library: RecoveryLibrary, files: [URL], to destination: URL) {
+    let id = UUID()
+    recoveryID = id
+    busy = "recovering \(files.count) files…"
+    recoveryTask = Task {
+      defer {
+        recoveryID = nil
+        recoveryTask = nil
+        busy = nil
+      }
+      do {
+        let (result, copies) = try await recoveryWork { [self] in
+          try library.recover(files, to: destination) { count in
+            Task { @MainActor in
+              guard self.recoveryID == id else { return }
+              self.busy = "recovering \(count) of \(files.count)…"
+            }
+          }
+        }
+        showCopies(result, copies: copies)
+      } catch is CancellationError {
+        self.error = "recovery stopped. completed photos are in the destination folder."
+      } catch {
+        self.error = "recovery stopped. " + error.localizedDescription
+      }
+    }
+  }
+
+  // Carry decisions across to the local copy without changing its metadata.
+  private func showCopies(_ result: URL, copies: [URL: URL]) {
+    for shot in review.shots {
+      for file in shot.files.compactMap({ copies[$0] }) {
+        review.catalog.marks[Library.localID(file)] = review.catalog.marks[shot.id]
+      }
+    }
+    review.catalog.folders.removeAll { $0 == result }
+    review.catalog.folders.insert(result, at: 0)
+    review.catalog.folders = Array(review.catalog.folders.prefix(20))
+    save()
+    NSWorkspace.shared.activateFileViewerSelecting([result])
   }
 
   func handle(_ event: NSEvent) -> Bool {

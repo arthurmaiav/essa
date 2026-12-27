@@ -23,6 +23,14 @@ pick photos straight from a usb camera or a folder on your mac. essa pairs match
 
 rejecting a photo never deletes it. on the x100vi, choose **usb card reader** before connecting.
 
+## sd card recovery
+
+stop using the card as soon as you notice a deletion. in the [source build](#build), press **⇧⌘r** and choose **use a card reader** before inserting the locked card. essa makes a verified backup on your mac. allow space for the whole card plus the photos you save.
+
+if you already have a `.dd` or `.img` backup, drop it into essa. mark picks with **→** or choose **recover all**.
+
+recovery supports jpeg and raf on exfat and fat12/16/32. missing directory entries and overwritten data can prevent recovery. check your copies before reusing the card.
+
 ## build
 
 requires xcode.

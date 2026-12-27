@@ -75,6 +75,10 @@ struct MainView: View {
         welcome
       } else {
         VStack(spacing: 0) {
+          if let recovery = s.recovery {
+            RecoveryBar(library: recovery, picks: r.yes, recover: { s.requestExport(all: $0) })
+              .disabled(s.busy != nil)
+          }
           if r.visible.isEmpty {
             Spacer()
             Text(s.done ? "no keepers yet" : "no matching photos").foregroundStyle(.secondary)
@@ -91,7 +95,7 @@ struct MainView: View {
                 Photo(
                   shot: shot, generation: s.generation, pixels: s.zoom ? 4800 : 2400, fill: false,
                   next: r.position < r.visible.count ? r.shots[r.visible[r.position]] : nil,
-                  camera: s.usingCamera ? s.camera : nil, scanning: s.scanning
+                  camera: s.usingCamera ? s.camera : nil, recovery: s.recovery, scanning: s.scanning
                 )
                 .scaleEffect(s.zoom ? 2 : 1).clipped()
                 .contentShape(Rectangle())
@@ -117,6 +121,9 @@ struct MainView: View {
           VStack(spacing: 12) {
             ProgressView()
             Text(busy)
+            if let task = s.recoveryTask {
+              Button("stop recovery") { task.cancel() }.keyboardShortcut(.cancelAction)
+            }
           }.padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
         }.allowsHitTesting(true)
       }
@@ -191,8 +198,8 @@ struct MainView: View {
         }
         ToolbarItemGroup(placement: .primaryAction) {
           Button(s.done ? "back" : "done") { s.toggleDone() }.disabled(s.busy != nil)
-          if s.done && r.yes > 0 {
-            Button("\(s.usingCamera ? "import" : "export") \(r.yes)…") { s.requestExport() }
+          if s.done && r.yes > 0 && s.recovery == nil {
+            Button("\(s.exportAction) \(r.yes)…") { s.requestExport() }
               .buttonStyle(.borderedProminent)
               .disabled(s.scanning || s.busy != nil)
               .help(s.scanning ? "waiting for all jpeg and raf pairs" : "copy keepers")
@@ -211,6 +218,11 @@ struct MainView: View {
     .overlay { if dropping { RoundedRectangle(cornerRadius: 12).stroke(accent, lineWidth: 3) } }
     .dropDestination(for: URL.self) { urls, _ in
       guard let url = urls.first, !s.modal else { return false }
+      if !url.hasDirectoryPath && ["dd", "img"].contains(url.pathExtension.lowercased()) {
+        guard !s.scanning else { return false }
+        s.beginRecovery(url)
+        return true
+      }
       s.open(url.hasDirectoryPath ? url : url.deletingLastPathComponent())
       return true
     } isTargeted: {
@@ -228,6 +240,9 @@ struct MainView: View {
     }
     .sheet(isPresented: $s.cameraPicker) {
       CameraPicker(camera: s.camera, connect: s.connect) { s.cameraPicker = false }
+    }
+    .sheet(item: $s.recoveryRequest) { request in
+      RecoveryPicker(session: s, initialBackup: request.backup)
     }
     .sheet(isPresented: $s.exporting, onDismiss: s.exportSheetClosed) { exportSheet }
     .tint(accent)
@@ -248,13 +263,15 @@ struct MainView: View {
               ? Color(red: 1, green: 0.875, blue: 0.733)
               : Color(red: 0.21, green: 0.11, blue: 0.09))
       }
-      Text("drop a photo folder here").foregroundStyle(.secondary)
+      Text("drop a photo folder or card backup here").foregroundStyle(.secondary)
       HStack(spacing: 10) {
         Button("open folder…", systemImage: "folder") { s.choose() }
           .help("open folder · ⌘o")
         Button("browse camera", systemImage: "camera") { s.browseCamera() }
           .buttonStyle(.borderedProminent).help("browse camera · ⌘k")
       }.controlSize(.large)
+      Button("recover deleted photos…", systemImage: "sdcard") { s.beginRecovery() }
+        .buttonStyle(.borderless).help("recover from an sd card or backup · ⇧⌘r")
       if !r.catalog.folders.isEmpty { folderMenu }
     }
   }
@@ -278,6 +295,13 @@ struct MainView: View {
       } else {
         Button("browse camera…") { s.browseCamera() }
       }
+      Button("recover deleted photos…") { s.beginRecovery() }.disabled(s.scanning)
+      if let recovery = s.recovery {
+        Button("show card backup") {
+          NSWorkspace.shared.activateFileViewerSelecting([recovery.backup])
+        }
+        Button("close recovery") { s.closeRecovery() }
+      }
       if let folder = s.folder {
         Button("refresh folder") { s.open(folder) }
         Button("show in finder") { NSWorkspace.shared.open(folder) }
@@ -290,9 +314,11 @@ struct MainView: View {
       }
     } label: {
       Label(
-        s.usingCamera
-          ? s.camera.name : s.folder?.lastPathComponent.lowercased() ?? "recent folders",
-        systemImage: s.usingCamera ? "camera" : "folder"
+        s.recovery != nil
+          ? "recovery"
+          : s.usingCamera
+            ? s.camera.name : s.folder?.lastPathComponent.lowercased() ?? "recent folders",
+        systemImage: s.recovery != nil ? "sdcard" : s.usingCamera ? "camera" : "folder"
       )
       .lineLimit(1)
     }
@@ -300,9 +326,10 @@ struct MainView: View {
     .frame(maxWidth: 145)
     .disabled(s.busy != nil)
     .help(
-      s.usingCamera
-        ? "camera previews · originals stay on the card"
-        : s.folder?.path.lowercased() ?? "recent folders")
+      s.recovery?.backup.path
+        ?? (s.usingCamera
+          ? "camera previews · originals stay on the card"
+          : s.folder?.path.lowercased() ?? "recent folders"))
   }
 
   private func voteSymbol(_ vote: Decision) -> some View {
@@ -374,7 +401,8 @@ struct MainView: View {
                 .overlay {
                   Photo(
                     shot: shot, generation: s.generation, pixels: grid ? 650 : 300,
-                    camera: s.usingCamera ? s.camera : nil, scanning: s.scanning)
+                    camera: s.usingCamera ? s.camera : nil, recovery: s.recovery,
+                    scanning: s.scanning)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay(alignment: .topTrailing) {
@@ -509,23 +537,33 @@ struct MainView: View {
     }.padding(22).frame(width: 330)
   }
   private var exportSheet: some View {
-    let picks = s.picks
+    let picks = s.recoveringAll ? r.shots : s.picks
     let files = format.files(picks)
     return VStack(alignment: .leading, spacing: 14) {
-      Text(s.usingCamera ? "import keepers" : "export keepers").font(.title3.weight(.medium))
+      Text(s.recoveringAll ? "recover all photos" : "\(s.exportAction) keepers")
+        .font(.title3.weight(.medium))
       Picker("format", selection: $format) {
         ForEach(Library.Format.allCases, id: \.self) { value in Text(value.rawValue).tag(value) }
       }.pickerStyle(.segmented).labelsHidden()
-      Text(
-        "\(picks.count) \(picks.count == 1 ? "pick" : "picks") · \(files.count) \(files.count == 1 ? "file" : "files") to copy"
-      ).foregroundStyle(.secondary)
+      if let library = s.recovery {
+        Text(
+          "\(picks.count) \(picks.count == 1 ? "photo" : "photos") · \(files.count) \(files.count == 1 ? "file" : "files") · \(fileSize(library.byteCount(files)))"
+        )
+        .foregroundStyle(.secondary)
+      } else {
+        Text(
+          "\(picks.count) \(picks.count == 1 ? "pick" : "picks") · \(files.count) \(files.count == 1 ? "file" : "files") to copy"
+        ).foregroundStyle(.secondary)
+      }
       if files.count < picks.count {
-        Text("some picks have no matching file in this format.").foregroundStyle(.secondary)
+        Text("some photos have no matching file in this format.").foregroundStyle(.secondary)
       }
       Text(
-        s.usingCamera
-          ? "only these originals will be copied. nothing is deleted from your camera."
-          : "copies keep the original filenames and subfolders. your originals stay in place."
+        s.recovery != nil
+          ? "choose a folder on your mac or another drive. check the recovered photos before reusing the card."
+          : s.usingCamera
+            ? "only these originals will be copied. nothing is deleted from your camera."
+            : "copies keep the original filenames and subfolders. your originals stay in place."
       )
       .fixedSize(horizontal: false, vertical: true)
       HStack {

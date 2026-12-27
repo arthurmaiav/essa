@@ -16,7 +16,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    if session.busy != nil {
+    if session.busy != nil || session.recoveryRunning {
       NSSound.beep()
       return .terminateCancel
     }
@@ -47,7 +47,9 @@ struct EssaApp: App {
       CommandGroup(replacing: .newItem) {
         Button("open folder…") { delegate.session.choose() }.keyboardShortcut("o")
         Button("browse camera…") { delegate.session.browseCamera() }.keyboardShortcut("k")
-        Button("export or import picks…") { delegate.session.requestExport() }.keyboardShortcut("e")
+        Button("recover deleted photos…") { delegate.session.beginRecovery() }
+          .keyboardShortcut("r", modifiers: [.command, .shift])
+        Button("save picks…") { delegate.session.requestExport() }.keyboardShortcut("e")
       }
       CommandGroup(replacing: .undoRedo) {
         Button("undo") {
