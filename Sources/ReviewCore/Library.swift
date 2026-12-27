@@ -80,12 +80,12 @@ package enum Library {
 
   // A fresh directory per export keeps same-named frames in separate shoots intact.
   package static func export(
-    _ files: [URL], from root: URL, to destination: URL,
+    _ files: [URL], from root: URL, to destination: URL, output: ExportFolder = .picks,
     progress: (Int) -> Void
   ) throws -> URL {
     let fm = FileManager.default
     guard !files.isEmpty else { throw CocoaError(.fileNoSuchFile) }
-    let folder = try outputFolder(in: destination)
+    let folder = try outputFolder(in: destination, output: output)
     let prefix = root.standardizedFileURL.pathComponents
     for (index, file) in files.enumerated() {
       let path = file.standardizedFileURL.pathComponents
@@ -101,15 +101,9 @@ package enum Library {
     return folder
   }
 
-  package static func outputFolder(in destination: URL) throws -> URL {
-    let fm = FileManager.default
-    var folder = destination.appendingPathComponent("essa picks")
-    var n = 1
-    while fm.fileExists(atPath: folder.path) {
-      n += 1
-      folder = destination.appendingPathComponent("essa picks \(n)")
-    }
-    try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+  package static func outputFolder(in destination: URL, output: ExportFolder = .picks) throws -> URL
+  {
+    let folder = try output.create(in: destination, permissions: 0o755)
     try Data().write(to: folder.appendingPathComponent(marker))
     return folder
   }

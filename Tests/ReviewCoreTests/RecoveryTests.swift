@@ -62,6 +62,23 @@ final class RecoveryTests: XCTestCase {
     }
   }
 
+  func testNamedRecoveryKeepsPrivatePermissionsAndNeverMerges() throws {
+    let library = try scan(pair.data)
+    let urls = library.shots.flatMap(\.files)
+    let output = ExportFolder("Road trip")
+    let (first, _) = try library.recover(urls, to: folder, output: output) { _ in }
+    let (second, _) = try library.recover(urls, to: folder, output: output) { _ in }
+    XCTAssertEqual(first.lastPathComponent, "Road trip")
+    XCTAssertEqual(second.lastPathComponent, "Road trip 2")
+    for result in [first, second] {
+      let attrs = try FileManager.default.attributesOfItem(atPath: result.path)
+      XCTAssertEqual(attrs[.posixPermissions] as? Int, 0o700)
+      XCTAssertEqual(try Data(contentsOf: result.appendingPathComponent("DCIM/PIC0001.RAF")), .raf)
+    }
+    XCTAssertThrowsError(
+      try library.recover(urls, to: folder, output: ExportFolder("../other")) { _ in })
+  }
+
   func testOlderCardsWithMissingFirstCharacterAndContiguousData() throws {
     for bits in [12, 16, 32] {
       let card = ClassicFAT(bits)

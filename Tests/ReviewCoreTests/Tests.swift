@@ -101,6 +101,49 @@ final class ReviewTests: XCTestCase {
     }
     XCTAssertEqual(try Library.scan(dir).count, 2)
   }
+
+  func testNamedExportKeepsSubfoldersAndSkipsExistingFilesAndLinks() throws {
+    let r = try sample(["photos/A.jpg", "photos/A.raf"])
+    let name = "São Paulo · 2026 📷"
+    let output = ExportFolder("  \(name)   ")
+    let occupied = dir.appendingPathComponent(name)
+    try Data("original".utf8).write(to: occupied)
+    let link = dir.appendingPathComponent(name + " 2")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: dir)
+    let copies = try Library.export(
+      Library.Format.both.files(r.shots), from: dir, to: dir, output: output
+    ) { _ in }
+    XCTAssertEqual(copies.lastPathComponent, name + " 3")
+    XCTAssertEqual(try String(contentsOf: occupied, encoding: .utf8), "original")
+    XCTAssertTrue(try link.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true)
+    XCTAssertEqual(try Library.scan(dir).count, 1)
+    XCTAssertEqual(try Library.scan(copies).first?.format, "raw + jpeg")
+    XCTAssertEqual(
+      try Data(contentsOf: copies.appendingPathComponent("photos/A.raf")), Data("photos/A.raf".utf8)
+    )
+    let cameraCopy = try Library.outputFolder(in: dir, output: output)
+    XCTAssertEqual(cameraCopy.lastPathComponent, name + " 4")
+    XCTAssertTrue(
+      FileManager.default.fileExists(atPath: cameraCopy.appendingPathComponent(Library.marker).path)
+    )
+  }
+
+  func testExportFolderRejectsPathsHiddenNamesAndOverlongInputBeforeWriting() throws {
+    for invalid in [
+      "", "   ", ".", " .. ", ".hidden", "/tmp", "one/two", "../outside",
+      "one:two", "one\\two", "a\nb", "a\0b", String(repeating: "é", count: 125),
+    ] {
+      let output = ExportFolder(invalid)
+      XCTAssertNotNil(output.problem)
+      XCTAssertThrowsError(try Library.outputFolder(in: dir, output: output))
+    }
+    XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: dir.path).isEmpty)
+    let long = ExportFolder(String(repeating: "é", count: 124))
+    XCTAssertNil(long.problem)
+    _ = try Library.outputFolder(in: dir, output: long)
+    let second = try Library.outputFolder(in: dir, output: long)
+    XCTAssertEqual(second.lastPathComponent, long.name + " 2")
+  }
   func testFilteredAdvancement() throws {
     var r = try sample()
     r.vote(.yes)

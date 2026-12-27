@@ -539,9 +539,20 @@ struct MainView: View {
   private var exportSheet: some View {
     let picks = s.recoveringAll ? r.shots : s.picks
     let files = format.files(picks)
+    let nameProblem = s.exportFolder.problem
     return VStack(alignment: .leading, spacing: 14) {
       Text(s.recoveringAll ? "recover all photos" : "\(s.exportAction) keepers")
         .font(.title3.weight(.medium))
+      VStack(alignment: .leading, spacing: 6) {
+        LabeledContent("folder name") {
+          TextField("folder name", text: $s.exportFolderName)
+            .labelsHidden().textFieldStyle(.roundedBorder)
+        }
+        if let nameProblem {
+          Label(nameProblem, systemImage: "exclamationmark.triangle")
+            .font(.callout).fixedSize(horizontal: false, vertical: true)
+        }
+      }
       Picker("format", selection: $format) {
         ForEach(Library.Format.allCases, id: \.self) { value in Text(value.rawValue).tag(value) }
       }.pickerStyle(.segmented).labelsHidden()
@@ -560,7 +571,7 @@ struct MainView: View {
       }
       Text(
         s.recovery != nil
-          ? "choose a folder on your mac or another drive. check the recovered photos before reusing the card."
+          ? "choose a location on your mac or a fixed drive. check the recovered photos before reusing the card."
           : s.usingCamera
             ? "only these originals will be copied. nothing is deleted from your camera."
             : "copies keep the original filenames and subfolders. your originals stay in place."
@@ -569,8 +580,8 @@ struct MainView: View {
       HStack {
         Button("cancel") { s.exporting = false }.keyboardShortcut(.cancelAction)
         Spacer()
-        Button("choose folder…") { s.prepareExport(files) }.keyboardShortcut(.defaultAction)
-          .disabled(files.isEmpty)
+        Button("choose location…") { s.prepareExport(files) }.keyboardShortcut(.defaultAction)
+          .disabled(files.isEmpty || nameProblem != nil)
       }
     }.padding(24).frame(width: 400)
   }

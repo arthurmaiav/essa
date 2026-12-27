@@ -61,12 +61,15 @@ final class RecoverySessionTests: XCTestCase {
     XCTAssertFalse(session.exporting)
     session.requestExport(all: true)
     XCTAssertTrue(session.recoveringAll)
+    XCTAssertEqual(session.exportFolder, .recovered)
     XCTAssertFalse(session.done)
+    session.exportFolderName = "a cancelled attempt"
     session.exporting = false
     session.vote(.yes)
     session.vote(.no)
     session.requestExport()
     XCTAssertTrue(session.exporting)
+    XCTAssertEqual(session.exportFolder, .recovered)
     XCTAssertFalse(session.recoveringAll)
     XCTAssertTrue(session.done)
     XCTAssertEqual(session.picks.map(\.name), ["A"])
@@ -84,6 +87,32 @@ final class RecoverySessionTests: XCTestCase {
     XCTAssertEqual(reopened.review.no, 1)
     XCTAssertEqual(reopened.review.catalog.folders, [folder])
     try reopened.flush()
+  }
+
+  @MainActor
+  func testFolderNameValidationAndPendingExportUseTheConfirmedName() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let photo = folder.appendingPathComponent("A.JPG")
+    try Data([1]).write(to: photo)
+    let session = Session(storage: folder.appendingPathComponent("catalog.json"))
+    session.folder = folder
+    session.review.load(try Library.scan(folder), folder: folder)
+    session.vote(.yes)
+    session.requestExport()
+    XCTAssertEqual(session.exportFolder, .picks)
+    session.exportFolderName = "../somewhere"
+    session.prepareExport([photo])
+    XCTAssertNil(session.pendingExport)
+    XCTAssertTrue(session.exporting)
+    session.exportFolderName = "  Trip  "
+    session.prepareExport([photo])
+    session.exportFolderName = "changed after confirmation"
+    XCTAssertEqual(session.pendingExport?.output.name, "Trip")
+    XCTAssertEqual(session.pendingExport?.files, [photo])
+    XCTAssertFalse(session.exporting)
+    try session.flush()
   }
 
   func testCancellingUIWorkCancelsTheWorker() async throws {

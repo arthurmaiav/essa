@@ -353,12 +353,12 @@ final class Camera: NSObject, ObservableObject, @preconcurrency ICDeviceBrowserD
       ] as CFDictionary)
   }
 
-  func download(_ selected: [URL], to destination: URL, advance: (Int) -> Void) async throws -> (
-    URL, [URL: URL]
-  ) {
+  func download(
+    _ selected: [URL], to destination: URL, output: ExportFolder, advance: (Int) -> Void
+  ) async throws -> (URL, [URL: URL]) {
     guard ready, complete, let index, !selected.isEmpty else { throw CameraError.disconnected }
     let session = token
-    let folder = try Library.outputFolder(in: destination)
+    let folder = try Library.outputFolder(in: destination, output: output)
     var copies: [URL: URL] = [:]
     for (i, url) in selected.enumerated() {
       guard session == token, let file = files[url], let path = index.paths[url],

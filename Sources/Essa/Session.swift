@@ -120,7 +120,7 @@ final class Session: ObservableObject {
     guard usingCamera else { return }
     cameraKey = nil
     exporting = false
-    pendingExport = []
+    pendingExport = nil
     editing = nil
     peopleOpen = false
     beforeDone = nil
@@ -136,7 +136,9 @@ final class Session: ObservableObject {
   @Published var draft = ""
   @Published var namingError = false
   @Published var exporting = false
-  @Published private var pendingExport: [URL] = []
+  @Published var exportFolderName = ExportFolder.picks.name
+  var exportFolder: ExportFolder { ExportFolder(exportFolderName) }
+  @Published private(set) var pendingExport: (files: [URL], output: ExportFolder)?
   @Published private var choosing = false
   @Published var zoom = false
   @Published var peopleOpen = false
@@ -147,7 +149,7 @@ final class Session: ObservableObject {
   var free: Int? { (1...9).first { review.catalog.names[$0] == nil } }
   var modal: Bool {
     openingCamera || cameraPicker || busy != nil || editing != nil || exporting || error != nil
-      || peopleOpen || choosing || !pendingExport.isEmpty || recoveryRequest != nil
+      || peopleOpen || choosing || pendingExport != nil || recoveryRequest != nil
       || recoveryRunning
   }
   var picks: [Shot] {
@@ -178,6 +180,12 @@ final class Session: ObservableObject {
         await Task.yield()
         browseCamera()
       }
+      return
+    }
+    if let i = CommandLine.arguments.firstIndex(of: "--open-folder"),
+      CommandLine.arguments.indices.contains(i + 1)
+    {
+      open(URL(fileURLWithPath: CommandLine.arguments[i + 1], isDirectory: true))
       return
     }
     guard !openingCamera, let last = review.catalog.folders.first,
@@ -334,18 +342,21 @@ final class Session: ObservableObject {
   func requestExport(all: Bool = false) {
     guard !modal, !scanning, all ? recovery != nil : review.yes > 0 else { return }
     recoveringAll = all
+    exportFolderName = recovery == nil ? ExportFolder.picks.name : ExportFolder.recovered.name
     if !all && !done { toggleDone() }
     exporting = true
   }
   func prepareExport(_ files: [URL]) {
-    pendingExport = files
+    let output = exportFolder
+    guard exporting, !files.isEmpty, output.problem == nil else { return }
+    pendingExport = (files, output)
     exporting = false
   }
 
   func exportSheetClosed() {
-    let files = pendingExport
-    pendingExport = []
-    guard hasSource, !files.isEmpty else { return }
+    guard let (files, output) = pendingExport else { return }
+    pendingExport = nil
+    guard hasSource else { return }
     let originalGeneration = generation
     choosing = true
     Task {
@@ -354,21 +365,22 @@ final class Session: ObservableObject {
       panel.canChooseDirectories = true
       panel.canChooseFiles = false
       panel.canCreateDirectories = true
-      let folderName = recovery == nil ? "essa picks" : "essa recovered"
-      panel.message = "copies will go in a new “\(folderName)” folder here."
+      panel.message =
+        "choose where to create “\(output.name)”. if the name is taken, essa adds a number."
       let action = recovery != nil ? "recover" : usingCamera ? "import" : "copy"
       panel.prompt = "\(action) \(files.count) \(files.count == 1 ? "file" : "files")"
       guard panel.runModal() == .OK, let destination = panel.url else { return }
       guard generation == originalGeneration else { return }
       if let recovery {
-        saveRecovery(recovery, files: files, to: destination)
+        saveRecovery(recovery, files: files, to: destination, output: output)
         return
       }
       if usingCamera {
         busy = "importing from camera…"
         defer { busy = nil }
         do {
-          let (result, copies) = try await camera.download(files, to: destination) { count in
+          let (result, copies) = try await camera.download(files, to: destination, output: output) {
+            count in
             self.busy = "importing \(count) of \(files.count)…"
           }
           showCopies(result, copies: copies)
@@ -383,7 +395,7 @@ final class Session: ObservableObject {
       defer { busy = nil }
       do {
         let result = try await Task.detached(priority: .userInitiated) { [self] in
-          try Library.export(files, from: folder, to: destination) { count in
+          try Library.export(files, from: folder, to: destination, output: output) { count in
             DispatchQueue.main.async { [weak self] in
               self?.busy = "copying \(count) of \(files.count)…"
             }
@@ -397,7 +409,9 @@ final class Session: ObservableObject {
     }
   }
 
-  private func saveRecovery(_ library: RecoveryLibrary, files: [URL], to destination: URL) {
+  private func saveRecovery(
+    _ library: RecoveryLibrary, files: [URL], to destination: URL, output: ExportFolder
+  ) {
     let id = UUID()
     recoveryID = id
     busy = "recovering \(files.count) files…"
@@ -409,7 +423,7 @@ final class Session: ObservableObject {
       }
       do {
         let (result, copies) = try await recoveryWork { [self] in
-          try library.recover(files, to: destination) { count in
+          try library.recover(files, to: destination, output: output) { count in
             Task { @MainActor in
               guard self.recoveryID == id else { return }
               self.busy = "recovering \(count) of \(files.count)…"

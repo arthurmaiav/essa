@@ -20,7 +20,8 @@ package enum CardBackup {
     guard size > 0, size.isMultiple(of: 512), fcntl(fd, F_GETFL) & O_ACCMODE == O_RDONLY else {
       throw RecoveryError.invalidImage
     }
-    let folder = try RecoveryWriter.folder("essa card backup", in: destination, bytes: size)
+    let folder = try RecoveryWriter.folder(
+      ExportFolder("essa card backup"), in: destination, bytes: size)
     let target = folder.appendingPathComponent("SD card.dd")
     let checksum: String
     do {
@@ -60,15 +61,15 @@ package enum CardBackup {
 
 extension RecoveryLibrary {
   package func recover(
-    _ selected: [URL], to destination: URL, progress: (Int) -> Void
+    _ selected: [URL], to destination: URL, output: ExportFolder = .recovered,
+    progress: (Int) -> Void
   ) throws -> (URL, [URL: URL]) {
     try image.checkUnchanged()
     try Task.checkCancellation()
     guard !selected.isEmpty, Set(selected).count == selected.count,
       selected.allSatisfy({ files[$0] != nil })
     else { throw RecoveryError.invalidFile }
-    let folder = try RecoveryWriter.folder(
-      "essa recovered", in: destination, bytes: byteCount(selected))
+    let folder = try RecoveryWriter.folder(output, in: destination, bytes: byteCount(selected))
     var copies = [URL: URL]()
     for (i, url) in selected.enumerated() {
       try Task.checkCancellation()
@@ -103,7 +104,7 @@ extension RecoveryLibrary {
 }
 
 private enum RecoveryWriter {
-  static func folder(_ name: String, in destination: URL, bytes: Int) throws -> URL {
+  static func folder(_ output: ExportFolder, in destination: URL, bytes: Int) throws -> URL {
     try Task.checkCancellation()
     guard destination.isFileURL else { throw RecoveryError.destination }
     let dir = destination.resolvingSymlinksInPath()
@@ -116,12 +117,7 @@ private enum RecoveryWriter {
     if let capacity = info.volumeAvailableCapacity, capacity < bytes {
       throw RecoveryError.noSpace(bytes)
     }
-    for n in 1...10000 {
-      let url = dir.appendingPathComponent(n == 1 ? name : "\(name) \(n)", isDirectory: true)
-      if mkdir(url.path, 0o700) == 0 { return url }
-      guard errno == EEXIST else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-    }
-    throw RecoveryError.destination
+    return try output.create(in: dir, permissions: 0o700)
   }
 
   static func unusedFile(_ name: String, in folder: URL) -> URL {
