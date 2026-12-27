@@ -8,7 +8,7 @@
   macos 14+ · apple silicon and intel
 </p>
 
-pick photos straight from a usb camera or a folder on your mac. essa pairs matching jpeg and fujifilm raf files so you only review each shot once.
+browse a usb camera or folder on your mac, save just the photos you select, or recover deleted photos from an sd card. essa pairs matching jpeg and fujifilm raf files so you only review each shot once.
 
 | key | action |
 | --- | --- |
@@ -19,15 +19,15 @@ pick photos straight from a usb camera or a folder on your mac. essa pairs match
 | 1–9 | tag someone |
 | space | toggle grid |
 | ⌘z | undo |
-| ⌘e | save selected photos, or your picks outside selection mode |
+| ⌘e | save your selection or picks |
 
 rejecting a photo never deletes it. on the x100vi, choose **usb card reader** before connecting.
 
 ## save just a few photos
 
-click **select**, choose your photos, then press **⌘e**. choose a folder name and format. your picks and tags stay the same.
+click **select** or ⌘-click a thumbnail. shift-click to select a range. press **⌘e** to save without changing your picks or tags.
 
-⌘-click a thumbnail to start selecting. shift-click a second photo to select a range. to save one photo, right-click it and choose **export this photo**.
+to save one photo, right-click it.
 
 ## sd card recovery
 
