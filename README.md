@@ -25,13 +25,13 @@ rejecting a photo never deletes it. on the x100vi, choose **usb card reader** be
 
 ## save just a few photos
 
-in the [source build](#build), click **select**, click the photos you want, then press **⌘e**. choose a folder name and format. your picks and tags stay the same.
+click **select**, choose your photos, then press **⌘e**. choose a folder name and format. your picks and tags stay the same.
 
 ⌘-click a thumbnail to start selecting. shift-click a second photo to select a range. to save one photo, right-click it and choose **export this photo**.
 
 ## sd card recovery
 
-stop using the card as soon as you notice a deletion. in the [source build](#build), press **⇧⌘r** and choose **use a card reader** before inserting the locked card. essa makes a verified backup on your mac. allow space for the whole card plus the photos you save.
+stop using the card as soon as you notice a deletion. press **⇧⌘r** and choose **use a card reader** before inserting the locked card. essa makes a verified backup on your mac. allow space for the whole card plus the photos you save.
 
 if you already have a `.dd` or `.img` backup, drop it into essa. mark picks with **→** or choose **recover all**.
 
